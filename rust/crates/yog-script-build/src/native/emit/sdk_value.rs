@@ -23,7 +23,13 @@ pub(in crate::native) fn declared(ty: &ast::Type, types: &Types) -> Option<&'sta
 // float equality canonicalizes NaNs and distinguishes signed zero. Do not
 // claim a cross-backend Eq or Hash contract just because the carrier is Copy.
 pub(in crate::native) fn record_equality(ty: &ast::Type, types: &Types) -> bool {
-    types.written_yog(ty) == Some("BlockPos")
+    types
+        .written_yog(ty)
+        .is_some_and(|name| equatable(&Type::Yog(name.to_owned())))
+}
+
+pub(in crate::native) fn equatable(ty: &Type) -> bool {
+    matches!(ty, Type::Yog(name) if name == "BlockPos")
 }
 
 fn coordinates(ty: &Type) -> Option<(&str, Type)> {

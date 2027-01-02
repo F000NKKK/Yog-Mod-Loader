@@ -3,6 +3,8 @@ import dev.yog.bus.YogServices.Block.RedstonePower;
 import dev.yog.bus.YogServices.Block.SetRedstoneOutput;
 import dev.yog.bus.YogServices.Block.State;
 import dev.yog.bus.YogServices.World.Time;
+import dev.yog.bus.YogServices.World.ScanRegion;
+import dev.yog.bus.YogTypes.PlacedBlock;
 import dev.yog.bus.YogServices.Entity.Nbt;
 import dev.yog.bus.YogServices.Player.Info;
 import dev.yog.bus.YogTypes.PlayerInfo;
@@ -78,6 +80,14 @@ public class SdkWiringJvmProbe {
                 default -> null;
             };
         }),true);
+        var regionReads = new java.util.concurrent.atomic.AtomicInteger();
+        equal(ScanRegion.provide(req -> {
+            equal(req.from(),pos);
+            equal(req.to(),new BlockPos(10,100,50));
+            regionReads.incrementAndGet();
+            return req.dim().equals("test:live") ? List.of(new PlacedBlock(pos,"minecraft:stone"),
+                new PlacedBlock(new BlockPos(10,100,50),"п🌍")) : List.of();
+        }),true);
         new Wiring();
         equal(invoke("ReadPosition",new Class<?>[]{String.class,BlockPos.class},
             "test:live",new BlockPos(-17,95,32)),15);
@@ -131,6 +141,12 @@ public class SdkWiringJvmProbe {
             equal(invoke("HasPlayer",playerArg,player),uuid!=null);
             equal(playerReads.get()-before,6);
         }
-        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls), flat SDK PlayerInfo (24 exactly-once calls)");
+        for (String dim : List.of("test:live", "test:empty")) {
+            int before = regionReads.get();
+            equal(invoke("RegionMeasure",new Class<?>[]{String.class,BlockPos.class,BlockPos.class},
+                dim,pos,new BlockPos(10,100,50)),dim.equals("test:live") ? 290 : 0);
+            equal(regionReads.get()-before,1);
+        }
+        System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls), flat SDK PlayerInfo (24 exactly-once calls), region records (2 exactly-once calls)");
     }
 }

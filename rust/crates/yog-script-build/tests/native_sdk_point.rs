@@ -18,6 +18,8 @@ const SOURCES: [(&str, &str); 3] = [
         }
         public readonly Point Identity(Point viewer) => viewer;
         public readonly BlockPos Block(BlockPos origin) => origin;
+        public readonly bool SameBlock(BlockPos a, BlockPos b) => a == b;
+        public readonly bool DifferentBlock(BlockPos a, BlockPos b) => a != b;
     }"#,
     ),
     (
@@ -92,6 +94,11 @@ fn main() {{
         same(offset.x,x); same(offset.y,y); same(offset.z,z);
         same(service.ys_DistanceSquared(pos,point),x*x+y*y+z*z);
         assert_eq!(service.ys_Block(pos),pos);
+        let different=::yog_api::BlockPos::new(pos.x,pos.y,pos.z-1);
+        assert!(service.ys_SameBlock(pos,::yog_api::BlockPos::new(pos.x,pos.y,pos.z)));
+        assert!(!service.ys_DifferentBlock(pos,pos));
+        assert!(!service.ys_SameBlock(pos,different));
+        assert!(service.ys_DifferentBlock(pos,different));
     }}
 }}
 "#)).unwrap();
@@ -140,6 +147,9 @@ fn point_math_matches_real_jvm() {
                 if(Double.doubleToLongBits(t.ProbeScript.Probe.X(offset))!=Double.doubleToLongBits(dx) || Double.doubleToLongBits(t.ProbeScript.Probe.Y(offset))!=Double.doubleToLongBits(dy) || Double.doubleToLongBits(t.ProbeScript.Probe.Z(offset))!=Double.doubleToLongBits(dz)) return "offset";
                 if(Double.doubleToLongBits(service.DistanceSquared(origin,point))!=Double.doubleToLongBits(dx*dx+dy*dy+dz*dz)) return "distance";
                 if(!service.Block(origin).equals(origin)) return "block";
+                var equalOrigin=new dev.yog.bus.YogTypes.BlockPos(Integer.MAX_VALUE-i,Integer.MIN_VALUE+i,-i);
+                var differentOrigin=new dev.yog.bus.YogTypes.BlockPos(Integer.MAX_VALUE-i,Integer.MIN_VALUE+i,-i-1);
+                if(!service.SameBlock(origin,equalOrigin) || service.DifferentBlock(origin,equalOrigin) || service.SameBlock(origin,differentOrigin) || !service.DifferentBlock(origin,differentOrigin)) return "block equality";
             }
             return "PASS";
         }).get()

@@ -8,10 +8,11 @@ use yog_script_analyze::{
 };
 
 use super::{Result, Scope, ident, nullable, sdk_service};
+use yog_script_analyze::CollectionKind;
 
 /// The supported flat record fields are precisely those whose native scalar
-/// or UTF-8 representation is known. Nested/collection/optional fields remain
-/// outside this lexical subset.
+/// or UTF-8 representation is known, including existing Copy SDK values.
+/// No field is converted through an intermediate untyped record.
 pub(super) fn supported(shape: &StructShape) -> bool {
     shape.fields.iter().all(|field| match (field.shape)() {
         Shape::Bool | Shape::Str | Shape::Atom | Shape::Float { bits: 32 | 64 } => true,
@@ -25,6 +26,7 @@ pub(super) fn supported(shape: &StructShape) -> bool {
                 | (0, 4294967295)
                 | (i64::MIN, i64::MAX)
         ),
+        Shape::Struct(s) => matches!(s.name, "BlockPos" | "Point"),
         _ => false,
     })
 }
@@ -70,8 +72,58 @@ pub(super) fn local(
     })())
 }
 
+/// A decoded list owns the actual SDK vector. Inferred and explicitly
+/// declared locals use the same checked collection and record definition.
+pub(super) fn list_local(
+    declared: Option<&ast::Type>,
+    value: &Expr,
+    mutable: bool,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let (CollectionKind::List, item) = scope.collections.checked(types.of(value)?)? else {
+        return None;
+    };
+    let record = shape(item)?;
+    let ExprKind::Call { callee, args } = &value.kind else {
+        return None;
+    };
+    let call = sdk_service::call(value, callee, args, types, scope)?;
+    Some((|| {
+        if mutable {
+            return Err("native SDK decoded list needs an immutable owner".into());
+        }
+        if let Some(declared) = declared {
+            let Some((CollectionKind::List, item)) = scope.collections.written(declared) else {
+                return Err("native SDK decoded list requires an exact collection".into());
+            };
+            if types.written_yog(item) != Some(record.name) {
+                return Err("native SDK decoded list element type mismatch".into());
+            }
+        }
+        call
+    })())
+}
+
+/// A direct Count may consume a temporary decoded collection without
+/// introducing a second storage owner or repeating the request.
+pub(super) fn list_temporary(
+    value: &Expr,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    list_local(None, value, false, types, scope)
+}
+
+pub(super) fn list_binding(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    types
+        .local_binding(value)
+        .is_some_and(|id| scope.sdk_list_locals.contains(&id))
+}
+
 struct Projection {
     owner: String,
+    optional: bool,
     field: String,
     shape: Shape,
 }
@@ -85,7 +137,19 @@ fn projection(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<Proje
     else {
         return None;
     };
-    let (owner, item) = nullable::binding(expr, types, scope)?;
+    let (owner, item, optional) = if let Some((owner, item)) = nullable::binding(expr, types, scope)
+    {
+        (owner, item, true)
+    } else {
+        let binding = types.local_binding(expr)?;
+        if !scope.sdk_record_loans.contains(&binding) {
+            return None;
+        }
+        let ExprKind::Ident(owner) = &expr.kind else {
+            return None;
+        };
+        (owner.as_str(), types.of(expr)?, false)
+    };
     let record = shape(item)?;
     Some((|| {
         if types.of(expr) != Some(item)
@@ -104,6 +168,7 @@ fn projection(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<Proje
         }
         Ok(Projection {
             owner: ident("v", owner)?,
+            optional,
             field: field.to_owned(),
             shape: field_shape,
         })
@@ -112,13 +177,18 @@ fn projection(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<Proje
 
 pub(super) fn read(e: &Expr, types: &Types, scope: &Scope<'_>) -> Option<Result<String>> {
     Some(projection(e, types, scope)?.and_then(|p| {
-        let field = format!(
-            "({}).as_ref().expect(\"checked non-null SDK record\").{}",
-            p.owner, p.field
-        );
+        let field = if p.optional {
+            format!(
+                "({}).as_ref().expect(\"checked non-null SDK record\").{}",
+                p.owner, p.field
+            )
+        } else {
+            format!("({}).{}", p.owner, p.field)
+        };
         match p.shape {
             Shape::Str | Shape::Atom => Ok(format!("({field}).as_str()")),
             Shape::Bool | Shape::Float { .. } => Ok(field),
+            Shape::Struct(s) if matches!(s.name, "BlockPos" | "Point") => Ok(field),
             Shape::Int { min, max } => match (min, max) {
                 (i64::MIN, i64::MAX) | (-2147483648, 2147483647) => Ok(field),
                 (0, 4294967295) => Ok(format!("i64::from({field})")),
@@ -138,6 +208,9 @@ pub(super) fn owned_text_return(
     scope: &Scope<'_>,
 ) -> Option<Result<String>> {
     Some(projection(e, types, scope)?.and_then(|p| {
+        if !p.optional {
+            return Err("native borrowed SDK record text cannot escape its owner".into());
+        }
         let field = format!(
             "({}).expect(\"checked non-null SDK record\").{}",
             p.owner, p.field

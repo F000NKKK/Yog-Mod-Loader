@@ -165,6 +165,14 @@ pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option
     };
     let (kind, _) = scope.collections.checked(types.of(expr)?)?;
     Some((|| {
+        if name.text == yog_script_ids::members::COUNT
+            && let Some(place) = super::sdk_record::list_temporary(expr, types, scope)
+        {
+            return Ok(format!(
+                "i32::try_from(({}).len()).expect(\"collection count exceeds i32\")",
+                place?
+            ));
+        }
         if !sequence_place(expr, types, scope)
             && !scope.borrowed_indexed_place(expr, types)
             && !scope.readonly_collection_property(expr, types)

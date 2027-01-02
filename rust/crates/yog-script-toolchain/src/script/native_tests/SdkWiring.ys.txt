@@ -65,4 +65,14 @@ mod Wiring {
         return uuid.Length + info.Air + info.XpLevel + info.XpTotal + (info.Flying ? 1 : 0);
     }
     static bool HasPlayer(string player) => new Player(player).Info() != null;
+    static i32 RegionMeasure(string dim, BlockPos from, BlockPos to) {
+        let blocks: List<PlacedBlock> = new World(dim).ScanRegion(from, to);
+        let mut sum = blocks.Count;
+        foreach (PlacedBlock placed in blocks) {
+            let pos = placed.Pos;
+            let state = placed.State;
+            sum += pos.X + pos.Y + pos.Z + state.Length;
+        }
+        return sum;
+    }
 }

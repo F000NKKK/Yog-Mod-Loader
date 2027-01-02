@@ -594,11 +594,17 @@ impl Gen<'_> {
                 format!("{of}.{n}({a})")
             }
             Some(Type::Yog(group)) => match yog::service(group, name) {
-                Some(s) if s.on_handle => {
-                    let sep = if a.is_empty() { "" } else { ", " };
-                    format!("{NEW} {}({target}{sep}{a}).call()", s.record)
+                Some(s) => {
+                    let read = if s.on_handle {
+                        let sep = if a.is_empty() { "" } else { ", " };
+                        format!("{NEW} {}({target}{sep}{a}).call()", s.record)
+                    } else {
+                        format!("{NEW} {}({a}).call()", s.record)
+                    };
+                    // SDK results use the same zero-copy collection view as
+                    // SDK record fields, not a second element conversion.
+                    self.viewed(e, read)
                 }
-                Some(s) => format!("{NEW} {}({a}).call()", s.record),
                 None => {
                     self.not_yet("this Yog method", e.span);
                     String::new()

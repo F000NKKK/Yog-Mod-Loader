@@ -232,6 +232,10 @@ pub(super) struct Scope<'a> {
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
+    /// Decoded SDK collections retain exactly one lexical vector owner.
+    pub(super) sdk_list_locals: BTreeSet<usize>,
+    /// Borrowed record elements are views into that SDK vector.
+    pub(super) sdk_record_loans: BTreeSet<usize>,
     /// A tagged enum constructed locally or unwrapped from a fresh owned reply.
     pub(super) owned_verified_enum_locals: BTreeSet<usize>,
     /// Exact immutable locals that own decoded nullable SDK text, not aliases.
@@ -1382,6 +1386,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                 && (scope
                     .record_name(left_type)
                     .is_some_and(|name| scope.record_equatable.contains(name))
+                    || sdk_value::equatable(left_type)
                     || matches!(left_type, Type::Own(name,args) if args.is_empty() && super::verified_import::enumeration(name, scope).is_some_and(|e| e.tag.is_none())))
                 && types.conversion(left).is_none()
                 && types.conversion(right).is_none()

@@ -69,7 +69,6 @@ fn unsupported_sdk_effects_or_value_layouts_remain_compile_errors() {
         "mod M { static bool F(string dim) { let mut state = new World(dim).State(new BlockPos(0,0,0)); return state != null; } }",
         "mod M { static bool F(string dim) { let state = new World(dim).State(new BlockPos(0,0,0)); state = null; return state != null; } }",
         "mod M { static i32 F(string dim) => (new World(dim).State(new BlockPos(0,0,0)) ?? \"fallback\").Length; }",
-        "mod M { static i32 F(string dim) => new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)).Count; }",
         "mod M { private bool found = false; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { found = Game.ModLoaded(\"yog-pipes\"); } }",
         "mod M { static bool F(string dim) { let world = new World(dim); return world.IsRaining(); } }",
     ] {
@@ -304,4 +303,58 @@ mod Logger {
         native.code
     );
     assert!(!native.code.contains(".clone()"), "{}", native.code);
+}
+
+#[test]
+fn sdk_owned_world_region_reply_projects_nested_records_without_a_conversion_tree() {
+    let source = r#"mod Region {
+        static bool ContainsOnly(string dim, BlockPos from, BlockPos to, BlockPos allowed) {
+            let blocks = new World(dim).ScanRegion(from, to);
+            foreach (let placed in blocks) {
+                let pos = placed.Pos;
+                if (pos.X != allowed.X || pos.Y != allowed.Y || pos.Z != allowed.Z) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }"#;
+    let native = lower("Region.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert_eq!(
+        native
+            .code
+            .matches("::yog_api::event::world::ScanRegion")
+            .count(),
+        1
+    );
+    assert!(!native.code.contains("clone()"));
+    let checked = yog_script_analyze::check("Region.ys", source);
+    let java = yog_script_java::compile("Region.ys", source, &checked, "yogscript.region")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        java.source.matches("YogServices.World.ScanRegion").count(),
+        1
+    );
+}
+
+#[test]
+fn sdk_decoded_lists_can_count_a_temporary_and_refuse_unproven_mutation() {
+    let source = "mod M { static i32 F(string dim) => new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)).Count; }";
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        native
+            .code
+            .matches("::yog_api::event::world::ScanRegion")
+            .count(),
+        1
+    );
+    assert!(native.code.contains(".len()"));
+    for source in [
+        "mod M { static i32 F(string dim) { let mut r = new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)); return r.Count; } }",
+        "mod M { static i32 F(string dim) { let r = new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)); r.Clear(); return r.Count; } }",
+        "mod M { static i32 F(string dim) { let r = new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)); let alias = r; return alias.Count; } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
+    }
 }

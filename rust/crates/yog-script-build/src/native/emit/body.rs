@@ -115,7 +115,9 @@ impl<'a> Body<'a> {
                 self.scope.collections.checked(ty(self.types, iter)?),
                 Some((yog_script_analyze::CollectionKind::List, _))
             );
+        let sdk_list = super::sdk_record::list_binding(iter, self.types, &self.scope);
         if (!self.scope.borrowed_parameter(iter, self.types)
+            && !sdk_list
             && !owned_field
             && !self.scope.readonly_collection_property(iter, self.types))
             || self.scope.mutable_borrowed_parameter(iter, self.types)
@@ -142,7 +144,11 @@ impl<'a> Body<'a> {
         // Sealed inline objects keep their original identity. Unlike a
         // Copy value record, the iteration binding is a readonly loan.
         let class = self.scope.class_name(item);
-        let item = if let Some(class) = class {
+        let item = if sdk_list {
+            let record = super::sdk_record::shape(item)
+                .ok_or("native SDK list requires a checked record element")?;
+            record.name.to_owned()
+        } else if let Some(class) = class {
             format!("Ys{class}")
         } else if matches!(ty(self.types, iter)?, Type::Array(_, 1))
             && self.scope.record_name(item).is_none()
@@ -152,17 +158,23 @@ impl<'a> Body<'a> {
             self.scope.collection_item(item)?
         };
         if let Some(declared) = declared {
-            let layout = self
-                .scope
-                .sealed_class_decl(declared)
-                .map(|name| format!("Ys{name}"))
-                .map_or_else(|| self.scope.decl_type(declared), Ok)?;
+            let layout = if sdk_list {
+                self.types
+                    .written_yog(declared)
+                    .ok_or("native SDK list element type mismatch")?
+                    .to_owned()
+            } else {
+                self.scope
+                    .sealed_class_decl(declared)
+                    .map(|name| format!("Ys{name}"))
+                    .map_or_else(|| self.scope.decl_type(declared), Ok)?
+            };
             if layout != item {
                 return Err("native foreach requires the exact element type".into());
             }
         }
         let depth = self.loops.len();
-        let pattern = if class.is_some() { "" } else { "&" };
+        let pattern = if class.is_some() || sdk_list { "" } else { "&" };
         self.code.push_str(&format!(
             "'ys_loop_{depth}: for {pattern}{} in ({}).iter() ",
             ident("v", &name.text)?,
@@ -188,7 +200,13 @@ impl<'a> Body<'a> {
         if class.is_some() {
             self.scope.borrowed_parameters.insert(binding);
         }
+        if sdk_list {
+            self.scope.sdk_record_loans.insert(binding);
+        }
         let result = self.enclosed(body);
+        if sdk_list {
+            self.scope.sdk_record_loans.remove(&binding);
+        }
         if class.is_some() {
             self.scope.borrowed_parameters.remove(&binding);
         }
@@ -408,6 +426,21 @@ impl<'a> Body<'a> {
                     self.scope
                         .nullable_values
                         .insert(name.text.clone(), (binding, item));
+                    return Ok(());
+                }
+                if let Some(code) = super::sdk_record::list_local(
+                    declared.as_ref(),
+                    value,
+                    *mutable,
+                    self.types,
+                    &self.scope,
+                ) {
+                    self.code
+                        .push_str(&format!("let {} = {};\n", ident("v", &name.text)?, code?));
+                    let binding = Types::binding_id(name);
+                    self.scope.sdk_list_locals.insert(binding);
+                    self.scope.borrowed_parameters.insert(binding);
+                    self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
                 if let Some(code) = crate::native::verified_import::compound_local(
