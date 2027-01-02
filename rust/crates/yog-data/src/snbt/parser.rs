@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
+mod modern;
 mod typed;
-pub use typed::read_value;
+pub use typed::{read_modern_value, read_value};
 
 /// The reason a structural SNBT read failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,6 +19,8 @@ pub enum SnbtErrorKind {
     TrailingInput,
     DepthLimit,
     MixedListTypes,
+    InvalidNumber,
+    EmptyKey,
     ByteLimit,
     ValueLimit,
 }
@@ -48,11 +51,16 @@ pub(super) const MAX_DEPTH: usize = 512;
 pub(super) struct Parser<'a> {
     input: &'a str,
     offset: usize,
+    modern: bool,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(input: &'a str) -> Self {
-        Self { input, offset: 0 }
+        Self {
+            input,
+            offset: 0,
+            modern: false,
+        }
     }
 
     fn fail(&self, kind: SnbtErrorKind) -> SnbtError {
@@ -177,13 +185,17 @@ impl<'a> Parser<'a> {
                     let escaped = self
                         .peek()
                         .ok_or_else(|| self.fail(SnbtErrorKind::UnterminatedString))?;
-                    if escaped != quote && escaped != b'\\' {
-                        return Err(self.fail(SnbtErrorKind::InvalidEscape));
-                    }
                     let text = decoded.get_or_insert_with(String::new);
                     text.push_str(&self.input[segment..end]);
-                    text.push(escaped as char);
-                    self.offset += 1;
+                    if self.modern {
+                        text.push(self.modern_escape(escaped)?);
+                    } else {
+                        if escaped != quote && escaped != b'\\' {
+                            return Err(self.fail(SnbtErrorKind::InvalidEscape));
+                        }
+                        text.push(escaped as char);
+                        self.offset += 1;
+                    }
                     segment = self.offset;
                 }
                 _ => self.offset += 1,

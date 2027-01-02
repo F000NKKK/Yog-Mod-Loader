@@ -39,8 +39,11 @@ SNBT codec (`yog_api::snbt::{read_value, write_value}`) shares the same
 `NbtValue` representation with binary NBT. It preserves tag widths, arrays,
 finite float bits and strings; it refuses mixed lists, and writing non-finite
 numbers or binary typed empty lists to classic SNBT returns an explicit error
-rather than silently changing the value. Modern SNBT extensions and
-compression remain separate concerns.
+rather than silently changing the value. The explicit `read_modern_value`
+reader supports Minecraft 1.21.5 numeric literals, typed arrays, mixed lists
+and numeric Unicode escapes. Mixed lists are normalized to Minecraft’s
+compound-wrapper binary representation. Named Unicode escapes, SNBT
+operations, a modern writer and compression remain separate work.
 
 These are infrastructure codecs, not the normal mod authoring contract:
 mod-owned state uses schema-based Yog Data (`saved`, `synced`, scoped stores
