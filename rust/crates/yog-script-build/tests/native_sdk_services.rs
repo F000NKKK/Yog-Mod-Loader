@@ -400,6 +400,33 @@ fn sdk_decoded_text_lists_borrow_elements_in_the_common_foreach() {
 }
 
 #[test]
+fn native_callbacks_receive_exact_sdk_copy_values() {
+    let source = r#"mod Probe {
+        static void Visit(string name, Action<string, string, Point> visit) {
+            let player = new Player(name).Info();
+            if (player == null) { return; }
+            let entity = new Entity(player.Uuid).Info();
+            if (entity == null) { return; }
+            visit(name, entity.Dimension, entity.Pos);
+        }
+        static void Position(BlockPos at, Action<BlockPos> visit) {
+            visit(at);
+        }
+    }"#;
+    let native = lower("Probe.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.code.contains("::yog_api::Point"), "{}", native.code);
+    assert!(
+        native.code.contains("::yog_api::BlockPos"),
+        "{}",
+        native.code
+    );
+    assert!(native.code.contains("v_visit("), "{}", native.code);
+    let checked = yog_script_analyze::check("Probe.ys", source);
+    yog_script_java::compile("Probe.ys", source, &checked, "yogscript.probe")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+}
+
+#[test]
 fn native_sdk_handles_keep_one_checked_lexical_subject() {
     let source = r#"mod Probe {
         static i64 WorldRead(string dim) {

@@ -83,7 +83,9 @@ impl Callback {
         };
         Some((|| {
             let input = |item: &Written| {
-                if let Some(layout) = super::vector::declared(item, types) {
+                if let Some(layout) = super::vector::declared(item, types)
+                    .or_else(|| super::sdk_value::declared(item, types))
+                {
                     return Ok(layout.into());
                 }
                 let value = super::decl_type(item)?;
@@ -104,9 +106,10 @@ impl Callback {
                     })
                     .collect::<Result<Vec<_>>>()?,
                 output: Output::read(output, types, scope)?,
-                requires_sdk: args
-                    .iter()
-                    .any(|item| super::vector::declared(item, types).is_some()),
+                requires_sdk: args.iter().any(|item| {
+                    super::vector::declared(item, types).is_some()
+                        || super::sdk_value::declared(item, types).is_some()
+                }),
             })
         })())
     }
@@ -195,7 +198,8 @@ pub(super) fn call(
                         .map(|t| {
                             if *t == Type::String {
                                 Ok("&str".into())
-                            } else if super::vector::layout(t, types).is_some() {
+                            } else if super::vector::layout(t, types).is_some()
+                                || super::sdk_value::layout(t).is_some() {
                                 scope.checked_type(t)
                             } else {
                                 checked_type(t)
