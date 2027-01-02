@@ -1,6 +1,7 @@
 package dev.yog.actions;
 
 import dev.yog.NativeBridge;
+import dev.yog.data.YogItemTag;
 import dev.yog.YogLog;
 import dev.yog.YogNames;
 import dev.yog.YogServiceHost;
@@ -9,8 +10,6 @@ import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -124,11 +123,10 @@ public final class YogPlayerActions {
         if (p == null) return null;
         net.minecraft.world.item.ItemStack stack = p.getMainHandItem();
         if (stack.isEmpty()) return null;
-        return stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                net.minecraft.world.item.component.CustomData.EMPTY).copyTag().toString();
+        return NativeBridge.stackSnbt(stack);
     }
 
-    /** Merge snbt into the NBT of the item in the player's main hand.
+    /** Replace the custom data of the item in the player's main hand.
      *  Returns false if the player is offline or holding air. */
     @YogServiceHost
     public static boolean setHeldItemNbt(String playerName, String snbt) {
@@ -137,10 +135,7 @@ public final class YogPlayerActions {
         net.minecraft.world.item.ItemStack stack = p.getMainHandItem();
         if (stack.isEmpty()) return false;
         try {
-            CompoundTag nbt = TagParser.parseCompoundFully(snbt);
-            stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                    net.minecraft.world.item.component.CustomData.of(nbt));
-            return true;
+            return YogItemTag.replaceSnbt(stack, snbt);
         } catch (Exception e) {
             return false;
         }
@@ -155,11 +150,10 @@ public final class YogPlayerActions {
         if (p == null) return null;
         net.minecraft.world.item.ItemStack stack = p.getOffhandItem();
         if (stack.isEmpty()) return null;
-        return stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                net.minecraft.world.item.component.CustomData.EMPTY).copyTag().toString();
+        return NativeBridge.stackSnbt(stack);
     }
 
-    /** Merge snbt into the NBT of the player's off-hand item. */
+    /** Replace the custom data of the player's off-hand item. */
     @YogServiceHost
     public static boolean setOffhandItemNbt(String playerName, String snbt) {
         ServerPlayer p = NativeBridge.playerByName(playerName);
@@ -167,16 +161,13 @@ public final class YogPlayerActions {
         net.minecraft.world.item.ItemStack stack = p.getOffhandItem();
         if (stack.isEmpty()) return false;
         try {
-            CompoundTag nbt = TagParser.parseCompoundFully(snbt);
-            stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                    net.minecraft.world.item.component.CustomData.of(nbt));
-            return true;
+            return YogItemTag.replaceSnbt(stack, snbt);
         } catch (Exception e) {
             return false;
         }
     }
 
-    /** Replace inventory slot; snbt merged into new item's NBT (pass "" for no NBT). */
+    /** Replace inventory slot; snbt becomes the new item's custom data (pass "" for no NBT). */
     @YogServiceHost
     public static boolean setSlotItem(String playerName, int slot, String itemId, int count, String snbt) {
         ServerPlayer p = NativeBridge.playerByName(playerName);

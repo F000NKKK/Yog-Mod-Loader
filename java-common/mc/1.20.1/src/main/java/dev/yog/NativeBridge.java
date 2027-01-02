@@ -3,6 +3,7 @@ package dev.yog;
 import dev.yog.content.blocks.YogInventoryMenu;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import dev.yog.data.YogItemTag;
 import dev.yog.bus.YogTypes;
 import dev.yog.util.YogEntityFlags;
 import dev.yog.util.YogNativeRuntime;
@@ -18,8 +19,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.level.storage.loot.LootDataId;
 import net.minecraft.world.level.storage.loot.LootDataType;
@@ -135,8 +134,7 @@ public final class NativeBridge {
         ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.get(id), count);
         if (snbt != null && !snbt.isEmpty()) {
             try {
-                CompoundTag nbt = TagParser.parseTag(snbt);
-                if (!nbt.isEmpty()) stack.setTag(nbt);
+                YogItemTag.initializeSnbt(stack, snbt);
             } catch (CommandSyntaxException e) {
                 YogLog.warn("item " + itemId + ": its data isn't SNBT (" + e.getMessage() + "): " + snbt);
             }
@@ -146,7 +144,7 @@ public final class NativeBridge {
 
     /** Snbt of a stack's tag ("{}" if none). */
     public static String stackSnbt(ItemStack stack) {
-        return stack.hasTag() ? stack.getTag().toString() : "{}";
+        return YogItemTag.snbt(stack);
     }
 
     /** {@code YogEntityFlags} bits of {@code e}. */

@@ -1,13 +1,12 @@
 package dev.yog.actions;
 
 import dev.yog.NativeBridge;
+import dev.yog.data.YogItemTag;
 import dev.yog.YogLog;
 import dev.yog.YogServiceHost;
 
 import java.util.Locale;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Item;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,8 +23,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.item.component.CustomData;
 
 /** The host's player actions: the methods {@code yog_event::player} names. */
 public final class YogPlayerActions {
@@ -188,9 +185,7 @@ public final class YogPlayerActions {
     private static boolean setStackSnbt(ItemStack stack, String snbt) {
         if (stack.isEmpty()) return false;
         try {
-            CompoundTag nbt = TagParser.parseTag(snbt);
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(nbt));
-            return true;
+            return YogItemTag.replaceSnbt(stack, snbt);
         } catch (Exception e) {
             return false;
         }

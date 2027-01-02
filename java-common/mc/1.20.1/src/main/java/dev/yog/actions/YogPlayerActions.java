@@ -1,13 +1,12 @@
 package dev.yog.actions;
 
 import dev.yog.NativeBridge;
+import dev.yog.data.YogItemTag;
 import dev.yog.YogLog;
 import dev.yog.YogServiceHost;
 
 import java.util.Locale;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Item;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -186,9 +185,7 @@ public final class YogPlayerActions {
     private static boolean setStackSnbt(ItemStack stack, String snbt) {
         if (stack.isEmpty()) return false;
         try {
-            CompoundTag nbt = TagParser.parseTag(snbt);
-            stack.setTag(nbt);
-            return true;
+            return YogItemTag.replaceSnbt(stack, snbt);
         } catch (Exception e) {
             return false;
         }

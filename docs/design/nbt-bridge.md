@@ -51,3 +51,42 @@ java -cp "<SDK and test classes>:<server.jar>:<server-libs>/*" \
 
 This proves the binary format boundary, not the correctness of item,
 entity or block state mutation or the language bindings.
+
+## Item storage
+
+`YogItemTag` is the host entry for both typed and explicit-text item data.
+It delegates storage to the legacy stack tag or the modern custom-data
+component, and the typed path uses `YogNbtBridge` instead of formatting
+or parsing SNBT. The existing stack/held-item text services also use the
+same storage adapters. Text is still permitted for explicitly textual
+interchange. The legacy tag is the whole item tag (including any vanilla
+fields stored there); modern replacement touches only `CUSTOM_DATA`.
+An absent/empty stack is distinct from a present stack with an empty
+compound. Invalid typed or textual input is rejected before replacement.
+Existing schema-based `YogItemData` storage services are unchanged.
+
+`java-common/tests/item-data/ItemTagProbe.java` runs the same shared
+corpus on real ItemStack instances using bootstrapped vanilla registries.
+For the older obfuscated servers, use a local Mojang-mapped server JAR
+(e.g. NeoForged AutoRenamingTool with the official server mappings in
+reverse direction), with the original bundled dependencies. The remapped
+test JAR is not part of the project or distribution. Compile the SDK
+NBT classes, the common YogItemTag/YogNbtBridge sources, and the matching
+MinecraftNbt/ItemTagStorage sources from the normal host source set.
+Run the probe with the fixture path as the first argument and the
+presence of item components as the second argument. On the newest
+version use ItemTagProbe26, which binds registry-backed default components
+after vanilla bootstrap.
+
+The item test verifies exact typed replacement, item identity and count,
+empty-stack/empty-compound distinction, failed replacement atomicity,
+detached snapshots, explicit SNBT interoperability, and retention of
+an unrelated damage component on modern versions. It does not start a
+client or server world and does not yet test a mod-facing generated
+service across the Rust/Yog Script boundary.
+
+Verified: 96/96 exact replacement/readback cases on each of Minecraft
+1.19.2, 1.20.1, 1.21.1 and 26.2 (384 total), plus all mutation checks.
+The legacy test uses a non-damageable stack because vanilla can normalize
+its own fields in the whole legacy tag. The modern test uses a pickaxe
+and confirms its separate damage component is unchanged.
