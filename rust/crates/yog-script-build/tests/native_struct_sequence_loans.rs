@@ -22,7 +22,8 @@ const SOURCES: [(&str, &str); 3] = [
         public static i32 Sum(in List<Entry> items) {
             let mut sum = 0;
             for (let mut i = 0; i < items.Count; i += 1) {
-                sum += items[i].Read() + items[i].Value;
+                let item = items[i];
+                sum += item.Read() + item.Value;
             }
             return sum;
         }
@@ -136,7 +137,7 @@ fn main() {{
 fn borrowing_does_not_grant_aliases_or_mutation() {
     for body in [
         "public void Bad(in List<Entry> entries) { entries[0].Set(1); }",
-        "public void Bad(in List<Entry> entries) { let alias = entries[0]; }",
+        "public void Bad(in List<Entry> entries) { let alias = entries[0]; alias.Set(1); }",
         "public Entry Bad(in List<Entry> entries) => entries[0];",
         "public void Bad(in List<Entry> entries) { entries.Clear(); }",
         "public void Bad(in Entry[] entries) { entries[0] = new Entry(0); }",

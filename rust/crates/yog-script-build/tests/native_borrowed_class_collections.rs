@@ -21,7 +21,8 @@ const SOURCES: [(&str, &str); 3] = [
         public readonly i32 Sum(in List<Entry> items) {
             let mut sum = 0;
             for (let mut i = 0; i < items.Count; i += 1) {
-                sum += items[i].Read() + Read(in items[i]);
+                let item = items[i];
+                sum += item.Read() + Read(in item);
             }
             return sum;
         }
@@ -32,8 +33,16 @@ const SOURCES: [(&str, &str); 3] = [
             }
             return sum;
         }
-        public readonly i32 First(in IReadOnlyList<Entry> items) => items[0].Value;
-        public readonly i32 At(in Entry[] items, i32 index) => items[index].Read();
+        public readonly i32 First(in IReadOnlyList<Entry> items) {
+            let item = items[0];
+            return item.Value;
+        }
+        public readonly i32 At(in Entry[] items, i32 index) {
+            let mut selected = index;
+            let item: Entry = items[selected];
+            selected += 1;
+            return item.Read() + selected - index - 1;
+        }
     }"#,
     ),
     (
@@ -58,6 +67,7 @@ fn original_instances_are_read_in_place() {
         .unwrap_or_else(|e| panic!("{e:#?}"))
         .code;
     assert!(code.contains("v_items: &[YsEntry]"), "{code}");
+    assert!(code.contains("let v_item: &YsEntry"), "{code}");
     assert!(
         !code.contains(".clone()") && !code.contains("Box<"),
         "{code}"
@@ -81,6 +91,7 @@ fn main() {{
     assert_eq!(reader.ys_Sum(&entries), 65280);
     entries[127].ys_Set(-100);
     assert_eq!(reader.ys_At(&entries,127), -100);
+    assert_eq!(reader.ys_At(&entries,255), 255);
     assert_eq!(reader.ys_First(&entries), 0);
     assert_eq!(reader.ys_Sum(&entries), 64826);
     assert_eq!(reader.ys_SumEach(&entries),64826);
@@ -129,16 +140,20 @@ fn main() {{
 }
 
 #[test]
-fn borrowing_does_not_grant_aliases_or_mutation() {
+fn loan_locals_do_not_grant_ownership_or_mutation() {
     for body in [
         "public void Bad(in List<Entry> entries) { entries[0].Set(1); }",
-        "public void Bad(in List<Entry> entries) { let alias = entries[0]; }",
+        "public void Bad(in List<Entry> entries) { let alias = entries[0]; alias.Set(1); }",
+        "public void Bad(in List<Entry> entries) { let mut alias = entries[0]; alias = new Entry(0); }",
+        "public Entry Bad(in List<Entry> entries) { let alias = entries[0]; return alias; }",
+        "public void Bad(in List<Entry> entries) { let alias = entries[0]; let mut items = new List<Entry>(); items.Add(move alias); }",
         "public Entry Bad(in List<Entry> entries) => entries[0];",
         "public void Bad(in List<Entry> entries) { entries.Clear(); }",
         "public void Bad(in Entry[] entries) { entries[0] = new Entry(0); }",
         "public void Bad(in IReadOnlyList<Entry> entries) { entries[0].Set(1); }",
         "public void Bad(in List<Entry> entries) { foreach (let item in entries) { item.Set(1); } }",
         "public void Bad(in List<Entry> entries) { foreach (let item in entries) { let alias = item; } }",
+        "public void Bad(in List<Entry> entries) { let item = entries[0]; let alias = item; }",
     ] {
         let text = format!("public sealed class Bad {{ {body} }}");
         assert!(

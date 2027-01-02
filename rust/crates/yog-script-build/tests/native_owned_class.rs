@@ -299,7 +299,7 @@ fn native_owned_class_list_rejects_aliases_copies_and_readonly_mutation() {
         "public bool Bad() => _graphs.Contains(new Graph());",
         "public void Bad() { _graphs.AddRange(in _graphs); }",
         "public void Bad(in List<Graph> items) { items[0].Replace(1); }",
-        "public void Bad(in List<Graph> items) { let alias = items[0]; }",
+        "public void Bad(in List<Graph> items) { let alias = items[0]; alias.Replace(1); }",
         "public Graph Bad(in List<Graph> items) => items[0];",
         "public void Bad(in List<Graph> items) { _graphs.Add(items[0]); }",
         "public void Bad(in List<Graph> items) { items.Clear(); }",

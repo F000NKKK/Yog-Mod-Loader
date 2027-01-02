@@ -2616,3 +2616,25 @@ check, foreach and a checked fused Where/Count query.
 Real generated Rust (debug/optimized) and Java agree on all tested values
 and failure boundaries; allocation counters observe zero new allocations
 or reallocations in repeated reads of preallocated borrowed storage.
+
+
+### Lexically borrowed indexed class elements
+
+An immutable local can name a sealed inline class element indexed from an
+exact readonly `in List<T>`, `in IReadOnlyList<T>` or flat `in T[]`:
+
+```ys
+public static i32 Read(in List<Entry> items, i32 index) {
+    let item = items[index];
+    return item.Value;
+}
+```
+
+The native emitter binds `&YsEntry` to the original element once; an exact
+written type is also supported. Readonly methods, readonly properties and
+exact `in` forwarding reuse that same loan. The local cannot move into owned
+storage, return as an owner, be rebound, or call a mutating method. This does
+not add implicit copies of local class instances; mutable collection loans,
+arbitrary class aliasing and escaping references are unchanged. Rust debug
+and optimized execution and the JVM run the same source, including reads of
+an original element changed by its owner and an index changed after capture.

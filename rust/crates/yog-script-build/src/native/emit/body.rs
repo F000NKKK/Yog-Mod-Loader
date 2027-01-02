@@ -438,6 +438,37 @@ impl<'a> Body<'a> {
                     self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
+                // A local may name one indexed readonly class element without
+                // becoming another owner. Reuse the checked binding identity
+                // used by foreach and in parameters. Plain local-to-local
+                // object copies remain disallowed by the language.
+                if self
+                    .scope
+                    .borrowed_class_element(value, self.types)
+                    .is_some()
+                    && let Some(class) = self.scope.borrowed_class(value, self.types)
+                {
+                    if *mutable
+                        || self.types.conversion(value).is_some()
+                        || self.types.recast(value).is_some()
+                        || self.types.operator(value).is_some()
+                        || declared
+                            .as_ref()
+                            .is_some_and(|ty| self.scope.sealed_class_decl(ty) != Some(class))
+                    {
+                        return Err("native class loan requires an immutable exact local".into());
+                    }
+                    self.code.push_str(&format!(
+                        "let {}: &Ys{class} = {};\n",
+                        ident("v", &name.text)?,
+                        self.emit(value)?
+                    ));
+                    self.scope
+                        .borrowed_parameters
+                        .insert(Types::binding_id(name));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 let t = ty(self.types, value)?;
                 if let Some(layout) = super::sdk_value::layout(t) {
                     if *mutable
