@@ -1,36 +1,36 @@
 package dev.yog.script.collections.generic;
 
+import dev.yog.script.collections.NullableStorage;
 import java.util.ArrayDeque;
 import java.util.Iterator;
 import java.util.Objects;
 
 /** Ring storage for Queue and Stack, including nullable elements without per-element boxing. */
 final class DequeStorage<T> implements Iterable<T> {
-    private static final Object NULL = new Object();
     private final ArrayDeque<Object> items = new ArrayDeque<>();
 
     void addFirst(T value) {
-        items.addFirst(value == null ? NULL : value);
+        items.addFirst(NullableStorage.encode(value));
     }
 
     void addLast(T value) {
-        items.addLast(value == null ? NULL : value);
+        items.addLast(NullableStorage.encode(value));
     }
 
     T removeFirst() {
-        return value(items.removeFirst());
+        return NullableStorage.decode(items.removeFirst());
     }
 
     T getFirst() {
-        return value(items.getFirst());
+        return NullableStorage.decode(items.getFirst());
     }
 
     T pollFirst() {
-        return value(items.pollFirst());
+        return NullableStorage.decode(items.pollFirst());
     }
 
     T peekFirst() {
-        return value(items.peekFirst());
+        return NullableStorage.decode(items.peekFirst());
     }
 
     int size() {
@@ -47,7 +47,7 @@ final class DequeStorage<T> implements Iterable<T> {
 
     boolean contains(T value) {
         for (Object encoded : items) {
-            if (Objects.equals(value, value(encoded))) return true;
+            if (Objects.equals(value, NullableStorage.decode(encoded))) return true;
         }
         return false;
     }
@@ -55,7 +55,7 @@ final class DequeStorage<T> implements Iterable<T> {
     Object[] toArray() {
         Object[] result = items.toArray();
         for (int i = 0; i < result.length; i++) {
-            if (result[i] == NULL) result[i] = null;
+            result[i] = NullableStorage.decode(result[i]);
         }
         return result;
     }
@@ -71,7 +71,7 @@ final class DequeStorage<T> implements Iterable<T> {
 
             @Override
             public T next() {
-                return value(encoded.next());
+                return NullableStorage.decode(encoded.next());
             }
 
             @Override
@@ -79,11 +79,5 @@ final class DequeStorage<T> implements Iterable<T> {
                 encoded.remove();
             }
         };
-    }
-
-    // Only T values or the private null sentinel can enter this deque.
-    @SuppressWarnings("unchecked")
-    private T value(Object encoded) {
-        return encoded == NULL ? null : (T) encoded;
     }
 }

@@ -8,10 +8,11 @@ using System.Threading;
 public readonly class ConcurrentQueue<T> {
     public ConcurrentQueue() {}
 
+    /// Adds an item, including null when T is nullable.
     public void Enqueue(T item);
-    /// The first item, taken away, if there's one.
+    /// The first item, taken away, if there's one. For nullable T, null can also be an item.
     public T? TryDequeue();
-    /// The first item, left there, if there's one.
+    /// The first item, left there, if there's one. For nullable T, null can also be an item.
     public T? TryPeek();
     public i32 Count { get; }
     public bool IsEmpty { get; }

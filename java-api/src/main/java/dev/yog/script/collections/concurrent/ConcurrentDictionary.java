@@ -3,37 +3,40 @@ package dev.yog.script.collections.concurrent;
 import dev.yog.script.Func2;
 import dev.yog.script.Func3;
 import dev.yog.script.TypedObject;
+import dev.yog.script.collections.NullableStorage;
 import dev.yog.script.collections.generic.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Yog Script's {@code ConcurrentDictionary<TKey, TValue>}: read and changed by many threads at once. */
 public final class ConcurrentDictionary<K, V> extends TypedObject {
-    private final ConcurrentHashMap<K, V> items = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<K, Object> items = new ConcurrentHashMap<>();
 
     public ConcurrentDictionary() {}
 
     public boolean TryAdd(K key, V value) {
-        return items.putIfAbsent(key, value) == null;
+        return items.putIfAbsent(key, NullableStorage.encode(value)) == null;
     }
 
     public V TryGetValue(K key) {
-        return items.get(key);
+        return NullableStorage.decode(items.get(key));
     }
 
     public V TryRemove(K key) {
-        return items.remove(key);
+        return NullableStorage.decode(items.remove(key));
     }
 
     public V GetOrAdd(K key, Func2<K, V> make) {
-        return items.computeIfAbsent(key, make::Invoke);
+        return NullableStorage.decode(items.computeIfAbsent(key,
+                k -> NullableStorage.encode(make.Invoke(k))));
     }
 
     public V AddOrUpdate(K key, Func2<K, V> add, Func3<K, V, V> update) {
-        return items.compute(key, (k, old) -> old == null ? add.Invoke(k) : update.Invoke(k, old));
+        return NullableStorage.decode(items.compute(key, (k, old) -> NullableStorage.encode(
+                old == null ? add.Invoke(k) : update.Invoke(k, NullableStorage.decode(old)))));
     }
 
     public void Set(K key, V value) {
-        items.put(key, value);
+        items.put(key, NullableStorage.encode(value));
     }
 
     public boolean ContainsKey(K key) {
@@ -56,7 +59,7 @@ public final class ConcurrentDictionary<K, V> extends TypedObject {
 
     public List<V> Values() {
         List<V> out = new List<>();
-        items.values().forEach(out::Add);
+        items.values().forEach(value -> out.Add(NullableStorage.decode(value)));
         return out;
     }
 

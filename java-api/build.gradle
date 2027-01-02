@@ -61,6 +61,11 @@ tasks.register('nullableDequeProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'NullableDequeProbe'
 }
+tasks.register('nullableConcurrentCollectionsProbe', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'NullableConcurrentCollectionsProbe'
+}
 tasks.named('check') {
-    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe
+    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe
 }
