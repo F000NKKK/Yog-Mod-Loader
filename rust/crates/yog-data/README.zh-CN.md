@@ -26,7 +26,10 @@ cargo add yog-data@0.15.2
 `NbtValue` 模型。经典 SNBT 保留数值类型、数组、有限浮点数和字符串；不支持的异构列表、
 非有限浮点数及有类型的空列表在相应转换时显式拒绝，避免静默丢失。
 这些编解码器用于基础设施；模组作者使用类型化 SDK 与 Yog Data，Minecraft 序列化由宿主适配器负责。
-现代 SNBT 语法扩展、压缩及 Rust/Yog Script 剩余原始数据调用的迁移尚未完成。
+`read_modern_value` 和 `write_modern_value` 支持 Minecraft 1.21.5 的数字、
+数组、混合列表和数字 Unicode 转义。写入时恢复混合列表的逻辑元素，
+不暴露二进制包装；无法无损重建的值会被拒绝。
+命名 Unicode 转义、SNBT 运算、压缩及 Rust/Yog Script 剩余原始数据调用的迁移尚未完成。
 
 ## 检查和源代码
 

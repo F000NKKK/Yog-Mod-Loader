@@ -1,6 +1,9 @@
 use yog_data::{
-    nbt::{NbtReadLimits, NbtValue, write_network},
-    snbt::{SnbtErrorKind, read_modern_value, read_value},
+    nbt::{NbtCompound, NbtList, NbtReadLimits, NbtTag, NbtValue, write_network},
+    snbt::{
+        SnbtErrorKind, SnbtWriteError, read_modern_value, read_value, write_modern_value,
+        write_value,
+    },
 };
 
 // Captured from the official Java Edition 1.21.5 server's TagParser with
@@ -87,4 +90,83 @@ fn wrappers_are_counted_and_physical_depth_is_bounded() {
             .kind,
         SnbtErrorKind::DepthLimit
     );
+}
+
+#[test]
+fn modern_writer_restores_every_accepted_minecraft_fixture() {
+    let limits = NbtReadLimits::default();
+    let mut checked = 0;
+    for row in include_str!("fixtures/snbt_1_21_5.tsv").lines() {
+        let (source, expected) = row.split_once('\t').unwrap();
+        if expected == "ERROR" {
+            continue;
+        }
+        let value = read_modern_value(&format!("{{v:{source}}}"), limits).unwrap();
+        let text = write_modern_value(&value).unwrap();
+        let NbtValue::Compound(fields) = read_modern_value(&text, limits).unwrap() else {
+            panic!("compound expected: {text}");
+        };
+        let wire = write_network(&fields).unwrap();
+        let actual = wire.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(actual, expected, "{source} -> {text}");
+        checked += 1;
+    }
+    assert_eq!(checked, 96);
+}
+
+#[test]
+fn modern_writer_hides_mixed_list_wire_wrappers_at_every_depth() {
+    let limits = NbtReadLimits::default();
+    let source = r#"{x:[1b,["a",3L],{nested:[{},[I;1,2],true]}]}"#;
+    let value = read_modern_value(source, limits).unwrap();
+    let modern = write_modern_value(&value).unwrap();
+    assert!(!modern.contains(r#""""#), "{modern}");
+    let classic = write_value(&value).unwrap();
+    assert!(classic.contains(r#""""#), "{classic}");
+    assert_eq!(read_modern_value(&modern, limits).unwrap(), value);
+    assert_eq!(read_value(&classic, limits).unwrap(), value);
+}
+
+#[test]
+fn modern_writer_rejects_noncanonical_wrappers_and_empty_keys() {
+    let wrap = |value| NbtValue::Compound(NbtCompound::from([(String::new(), value)]));
+    let single =
+        NbtValue::List(NbtList::new(NbtTag::Compound, vec![wrap(NbtValue::Int(1))]).unwrap());
+    assert_eq!(
+        write_modern_value(&single),
+        Err(SnbtWriteError::NonCanonicalList)
+    );
+    let empty_key = wrap(NbtValue::Int(1));
+    assert_eq!(
+        write_modern_value(&empty_key),
+        Err(SnbtWriteError::EmptyKey)
+    );
+    let invalid = NbtValue::List(
+        NbtList::new(
+            NbtTag::Compound,
+            vec![
+                wrap(NbtValue::Compound(NbtCompound::new())),
+                wrap(NbtValue::Int(1)),
+            ],
+        )
+        .unwrap(),
+    );
+    assert_eq!(write_modern_value(&invalid), Err(SnbtWriteError::EmptyKey));
+}
+
+#[test]
+fn modern_writer_preserves_controls_and_physical_depth() {
+    let source = NbtValue::String("\0\n\r\t\u{0085}😀".into());
+    let text = write_modern_value(&source).unwrap();
+    assert!(!text.chars().any(char::is_control));
+    assert_eq!(
+        read_modern_value(&text, NbtReadLimits::default()).unwrap(),
+        source
+    );
+
+    let mut value = NbtValue::IntArray(vec![1]);
+    for _ in 0..511 {
+        value = NbtValue::List(NbtList::new(value.tag(), vec![value]).unwrap());
+    }
+    assert_eq!(write_modern_value(&value), Err(SnbtWriteError::DepthLimit));
 }

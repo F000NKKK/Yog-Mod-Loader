@@ -42,8 +42,11 @@ numbers or binary typed empty lists to classic SNBT returns an explicit error
 rather than silently changing the value. The explicit `read_modern_value`
 reader supports Minecraft 1.21.5 numeric literals, typed arrays, mixed lists
 and numeric Unicode escapes. Mixed lists are normalized to Minecraft’s
-compound-wrapper binary representation. Named Unicode escapes, SNBT
-operations, a modern writer and compression remain separate work.
+compound-wrapper binary representation. The matching `write_modern_value`
+writer restores logical mixed lists and safely escapes control characters
+without exposing wire wrappers. Noncanonical binary wrappers and reserved
+empty keys are refused instead of changing the payload. Named Unicode
+escapes, SNBT operations and compression remain separate work.
 
 These are infrastructure codecs, not the normal mod authoring contract:
 mod-owned state uses schema-based Yog Data (`saved`, `synced`, scoped stores
