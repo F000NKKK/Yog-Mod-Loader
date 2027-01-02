@@ -77,11 +77,17 @@ tasks.register('nbtBinaryProbe', JavaExec) {
     mainClass = 'NbtBinaryProbe'
     args rootProject.file('../rust/crates/yog-data/tests/fixtures').absolutePath
 }
+tasks.register('nbtYDataProbe', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'NbtYDataProbe'
+    args rootProject.file('../rust/crates/yog-data/tests/fixtures/nbt_ydata.tsv').absolutePath
+}
 tasks.register('disposalCycleProbe', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'DisposalCycleProbe'
 }
 tasks.named('check') {
-    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe, nullableChannelProbe, nbtBinaryProbe, disposalCycleProbe
+    dependsOn hostLogProbe, onceCycleProbe, countdownProbe, nullableDequeProbe, nullableConcurrentCollectionsProbe, nullableChannelProbe, nbtBinaryProbe, nbtYDataProbe, disposalCycleProbe
 }

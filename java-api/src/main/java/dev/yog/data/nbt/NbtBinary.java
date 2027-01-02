@@ -246,7 +246,7 @@ public final class NbtBinary {
         }
     }
 
-    private static int compareUnicode(String a, String b) {
+    static int compareUnicode(String a, String b) {
         int i = 0;
         int j = 0;
         while (i < a.length() && j < b.length()) {

@@ -112,3 +112,30 @@ the typed NBT tree currently preserves widths and list element kinds for
 these conversions. The public cross-language generic typed compound API
 and its Yog Data schema are follow-up work; no separate mod file format
 is introduced here.
+
+## Typed game data in YData
+
+The NBT adapter now has a lossless Yog Data document schema in Rust
+(`yog_data::nbt::ydata`) and Java (`dev.yog.data.nbt.NbtYData`).
+It uses the existing Substrate Data binary codec, not a second file format
+or an opaque NBT/SNBT payload. Each node is a two-element list of the NBT
+type identifier and its payload; the document is a flat preorder list.
+Compound payloads contain the sorted field names, followed by their child
+nodes in order. List payloads contain the element type and number of
+children. Integer widths and array types remain explicit; floating-point
+payloads retain the raw bits, including signed zero and NaN payloads.
+Literal strings beginning with `@` use YData's existing escaping.
+
+Both adapters traverse the tree iteratively and enforce the Minecraft
+512-container depth, decoded node count and document byte limits. The
+document itself has shallow nesting even for deep Minecraft trees.
+Malformed node types, missing/surplus children, duplicate keys and mixed
+list types are rejected. The byte limit bounds input before decoding;
+the encoder checks the encoded document size before returning it.
+
+Rust and Java tests use the same 97 exact byte vectors (96 from the
+Minecraft corpus and one raw-bit/Unicode/empty-list regression), including
+bidirectional NBT/YData conversion. They also check 512 and 513 container
+levels and malformed data. Java runs the parity probe in Gradle `check`.
+This is the codec foundation; the public generic typed SDK API and
+generated Rust/Yog Script service surface remain separate follow-up work.

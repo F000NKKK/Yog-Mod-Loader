@@ -9,6 +9,7 @@ mod codec;
 mod encoding;
 mod text;
 mod value;
+pub mod ydata;
 
 pub use codec::{
     NbtError, NbtErrorKind, NbtReadLimits, read_named, read_network, write_named, write_network,
