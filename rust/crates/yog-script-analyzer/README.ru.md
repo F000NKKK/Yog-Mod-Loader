@@ -9,7 +9,7 @@
 ## Установка
 
 ```sh
-cargo install --locked yog-script-analyzer --version 0.2.15
+cargo install --locked yog-script-analyzer --version 0.2.16
 yog-script-analyzer --version
 ```
 
