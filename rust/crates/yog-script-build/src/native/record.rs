@@ -288,7 +288,8 @@ impl<'a> Records<'a> {
         &self,
         checked: &Checked,
         declaration: &Decl,
-        uses_sdk: &std::cell::Cell<bool>,
+        uses_sdk: &'a std::cell::Cell<bool>,
+        public_constants: &'a super::PublicConstants<'a>,
     ) -> Result<RustSource> {
         let (name, components, body) = shape(declaration)?;
         if let Some(parts) = self.wire_shapes.get(name) {
@@ -305,6 +306,7 @@ impl<'a> Records<'a> {
         let mut scope = emit::Scope {
             owner: Some(name),
             sdk_dependency: Some(uses_sdk),
+            public_constants: Some(public_constants),
             instance_receiver: true,
             readonly_receiver: true,
             ..Default::default()
@@ -326,8 +328,13 @@ impl<'a> Records<'a> {
             layout.push_str(&format!("{field}: {kind},\n"));
             args.push(format!("{arg}: {kind}"));
             fields.push(format!("{field}: {arg}"));
+            let hint = if super::Scalar::parse(&part.ty).is_ok() {
+                "#[inline]\n"
+            } else {
+                ""
+            };
             methods.push_str(&format!(
-                "pub fn {getter}(&self) -> {kind} {{ self.{field} }}\n"
+                "{hint}pub fn {getter}(&self) -> {kind} {{ self.{field} }}\n"
             ));
         }
         scope
@@ -374,8 +381,19 @@ impl<'a> Records<'a> {
             }
             methods.push_str(&self.value_method_source(member, method, checked, scope)?);
         }
+        // A small scalar record is a value carrier. Make its trivial layout
+        // visible across crates, without forcing expansion of nested records.
+        let constructor_hint = if components.len() <= 8
+            && components
+                .iter()
+                .all(|part| super::Scalar::parse(&part.ty).is_ok())
+        {
+            "#[inline]\n"
+        } else {
+            ""
+        };
         let code = format!(
-            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{layout}}}\n#[allow(non_snake_case, unused_parens)]\nimpl Ys{name} {{\npub fn new({}) -> Self {{ Self {{ {} }} }}\n{methods}}}\n",
+            "#[derive(Clone, Copy)]\n#[allow(non_snake_case)]\npub struct Ys{name} {{\n{layout}}}\n#[allow(non_snake_case, unused_parens)]\nimpl Ys{name} {{\n{constructor_hint}pub fn new({}) -> Self {{ Self {{ {} }} }}\n{methods}}}\n",
             args.join(", "),
             fields.join(", "),
         );

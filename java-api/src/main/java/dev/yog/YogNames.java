@@ -891,10 +891,11 @@ public final class YogNames {
 
         public static final String DOMAIN = "yog:net/";
         public static final String SEND_TO_PLAYER = "yog:net/send_to_player";
+        public static final String BROADCAST_TO_PLAYERS = "yog:net/broadcast_to_players";
         public static final String SEND_TO_SERVER = "yog:net/send_to_server";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(DOMAIN, SEND_TO_PLAYER, SEND_TO_SERVER);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(DOMAIN, SEND_TO_PLAYER, BROADCAST_TO_PLAYERS, SEND_TO_SERVER);
     }
 
     public static final class ServiceSound {
@@ -2184,6 +2185,8 @@ public final class YogNames {
         public static final String MAX_LENGTH = "max_length";
         public static final String ON_CHANGE = "on_change";
         public static final String ON_SUBMIT = "on_submit";
+        public static final String ON_OPEN = "on_open";
+        public static final String ON_CLOSE = "on_close";
         public static final String ITEM = "item";
         public static final String COUNT = "count";
         public static final String INDEX = "index";
@@ -2238,7 +2241,7 @@ public final class YogNames {
         public static final String GRID_COLUMNSPAN = "Grid.ColumnSpan";
 
         /** Every name of the group, in order. */
-        public static final java.util.List<String> ALL_VALUES = java.util.List.of(ID, X, Y, W, H, MIN_W, MIN_H, FLEX, DOCK, GAP, PADDING, BG, COLOR, ALIGN, HALIGN, VALIGN, MARGIN, FONT_SCALE, FONT, SHADOW, NO_WRAP, ELLIPSIS, FOCUS_STYLE, FOCUS_COLOR, ENABLED, ON_CLICK, TOOLTIP, WIDTH, HEIGHT, ANCHOR, MODAL, PAUSE, LIVE, THEME, TEXT, PLACEHOLDER, MAX_LENGTH, ON_CHANGE, ON_SUBMIT, ITEM, COUNT, INDEX, ACCEPTS, SOURCE, STRETCH, UV, TINT, KIND, RESULT, PLACES, RECIPE_LAYOUT, SLOT, BLOCK, FRAME, SIZE, BOOK_PAGE, NAME, TYPE, DEFAULT, SRC, DRAWER, DATA, STYLE, BASED_ON, ORIENTATION, ROWS, COLUMNS, ROW_SPACING, COLUMN_SPACING, MIN_HEIGHT, MAX_HEIGHT, MIN_WIDTH, MAX_WIDTH, VALUE, SELECTED, CHECKED, ITEM_HEIGHT, SCROLL_KEY, VISIBLE, X_KEY, X_NAME, X_VIEW_MODEL, X_CLASS, X_CREATE, X_REGISTRATION, X_DATA_TYPE, TARGET, GRID_ROW, GRID_COLUMN, GRID_ROWSPAN, GRID_COLUMNSPAN);
+        public static final java.util.List<String> ALL_VALUES = java.util.List.of(ID, X, Y, W, H, MIN_W, MIN_H, FLEX, DOCK, GAP, PADDING, BG, COLOR, ALIGN, HALIGN, VALIGN, MARGIN, FONT_SCALE, FONT, SHADOW, NO_WRAP, ELLIPSIS, FOCUS_STYLE, FOCUS_COLOR, ENABLED, ON_CLICK, TOOLTIP, WIDTH, HEIGHT, ANCHOR, MODAL, PAUSE, LIVE, THEME, TEXT, PLACEHOLDER, MAX_LENGTH, ON_CHANGE, ON_SUBMIT, ON_OPEN, ON_CLOSE, ITEM, COUNT, INDEX, ACCEPTS, SOURCE, STRETCH, UV, TINT, KIND, RESULT, PLACES, RECIPE_LAYOUT, SLOT, BLOCK, FRAME, SIZE, BOOK_PAGE, NAME, TYPE, DEFAULT, SRC, DRAWER, DATA, STYLE, BASED_ON, ORIENTATION, ROWS, COLUMNS, ROW_SPACING, COLUMN_SPACING, MIN_HEIGHT, MAX_HEIGHT, MIN_WIDTH, MAX_WIDTH, VALUE, SELECTED, CHECKED, ITEM_HEIGHT, SCROLL_KEY, VISIBLE, X_KEY, X_NAME, X_VIEW_MODEL, X_CLASS, X_CREATE, X_REGISTRATION, X_DATA_TYPE, TARGET, GRID_ROW, GRID_COLUMN, GRID_ROWSPAN, GRID_COLUMNSPAN);
     }
 
     public static final class ServeRequest {

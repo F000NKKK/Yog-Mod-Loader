@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-script-toolchain"
-version = "0.64.19"
+version = "0.64.20"
 edition = { workspace = true }
 rust-version = { workspace = true }
 license = "MIT OR Apache-2.0"
@@ -85,7 +85,7 @@ yog-home = { workspace = true }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 
 [build-dependencies]
 

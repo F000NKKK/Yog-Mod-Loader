@@ -224,6 +224,8 @@ pub(super) struct Scope<'a> {
     pub(super) owned_text: BTreeSet<usize>,
     pub(super) vector_locals: BTreeSet<usize>,
     pub(super) mutable_vector_locals: BTreeSet<usize>,
+    /// Whole SDK Copy values can be replaced only in explicitly mutable locals.
+    pub(super) mutable_sdk_value_locals: BTreeSet<usize>,
     pub(super) numerical_types: Option<&'a Types>,
     pub(super) import_result_locals: BTreeSet<usize>,
     /// Owned object references keep one SDK instance across lexical aliases.
@@ -1335,6 +1337,8 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                         Type::U8 | Type::U16 | Type::U32 | Type::I32 | Type::I64,
                         Type::U64
                     )
+                    | (Type::U8, Type::U16 | Type::U32)
+                    | (Type::U16, Type::U32)
                     | (Type::I32 | Type::I64, Type::U8)
                     | (Type::I8 | Type::I16 | Type::U16, Type::I32 | Type::I64)
                     | (Type::I32 | Type::I64, Type::I8 | Type::I16 | Type::U16)

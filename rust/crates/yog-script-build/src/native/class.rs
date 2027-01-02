@@ -245,6 +245,12 @@ impl<'a, 'r> ClassSource<'a, 'r> {
             emit::dictionary::declared_layout(&field.ty, &self.scope)?
         } else if let Some(class) = self.scope.sealed_class_decl(&field.ty) {
             format!("Ys{class}")
+        } else if let Some(layout) = emit::sdk_value::declared(&field.ty, &self.checked.types) {
+            if !declaration.has(Modifier::Private) {
+                return Err("native SDK value fields require private storage".into());
+            }
+            self.scope.require_sdk_dependency()?;
+            layout.into()
         } else if let Some(layout) = emit::vector::declared(&field.ty, &self.checked.types) {
             if !declaration.has(Modifier::Private) {
                 return Err("native numerical vector fields require private storage".into());
@@ -644,8 +650,14 @@ impl<'a, 'r> ClassSource<'a, 'r> {
             MethodBody::Block(block) => emitter.block(block)?,
             MethodBody::Expr(expr) => emitter.return_expr(expr)?,
         }
+        let hint = match value {
+            MethodBody::Expr(expr) => {
+                inline_policy::getter_hint(declaration, expr, &self.checked.types, &scope)
+            }
+            _ => "",
+        };
         Ok(format!(
-            "{}fn {}({}) -> {result} {{\n{}}}\n",
+            "{hint}{}fn {}({}) -> {result} {{\n{}}}\n",
             visibility(declaration),
             emit::ident("ys", name)?,
             params.join(", "),
@@ -898,14 +910,11 @@ fn method_parameter(
                     .into(),
             );
         }
-        let array = scope.decl_type(&param.ty)?;
-        let element = array
-            .strip_prefix("Vec<")
-            .and_then(|v| v.strip_suffix('>'))
-            .ok_or("native ref parameters require a flat array")?;
-        if !matches!(element, "u8" | "i32" | "i64" | "f32" | "f64" | "bool") {
+        // Use the canonical scalar layout instead of a second, incomplete
+        // width whitelist. The checked ref loan still cannot replace the array.
+        let super::WireType::Array(element) = super::WireType::parse(&param.ty)? else {
             return Err("native ref arrays require scalar elements".into());
-        }
+        };
         return Ok(format!(
             "{}: &mut [{element}]",
             emit::ident("v", &param.name.text)?

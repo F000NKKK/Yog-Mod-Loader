@@ -144,3 +144,81 @@ fn direct_stdio_completes_unqualified_view_model_members_while_typing() {
     input.flush().unwrap();
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn direct_stdio_checks_borrowed_sdk_payload_and_world_surface() {
+    // The editor must recognize the same checked SDK API as the compiler.
+    let uri =
+        url::Url::from_file_path(std::env::temp_dir().join("analyzer-borrowed-sdk-surface.ys"))
+            .unwrap()
+            .to_string();
+    let source = r#"using System.Numerics;
+using Yog.Graphics;
+public readonly struct Surface(Vector3 origin) {
+    public readonly Vector3 Origin = origin;
+    public readonly void Draw(in IWorldSurface target) {
+        target.Draw(Origin, Origin, Origin);
+    }
+}
+mod Audience {
+    public static bool Send(string player, string channel, in u8[] payload) =>
+        new Player(player).SendToPlayer(channel, in payload);
+}
+"#;
+    let mut child = Command::new(ANALYZER)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+    )
+    .unwrap();
+    response(&mut output, 1);
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )
+    .unwrap();
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"yog-script","version":1,"text":source}}})).unwrap();
+    let diagnostics = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(diagnostics["method"], "textDocument/publishDiagnostics");
+    assert_eq!(diagnostics["params"]["uri"], uri);
+    assert_eq!(
+        diagnostics["params"]["diagnostics"],
+        json!([]),
+        "{diagnostics}"
+    );
+
+    // Do not hide errors: invalid passing mode and an unknown interface still
+    // need their respective diagnostics when the editor buffer is changed.
+    let invalid = source
+        .replace("in IWorldSurface target", "in UnknownSurface target")
+        .replace(
+            "SendToPlayer(channel, in payload)",
+            "SendToPlayer(channel, move payload)",
+        );
+    write_frame(&mut input, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":invalid}]}})).unwrap();
+    let diagnostics = read_frame(&mut output).unwrap().unwrap();
+    assert_eq!(diagnostics["method"], "textDocument/publishDiagnostics");
+    let codes = diagnostics["params"]["diagnostics"].as_array().unwrap();
+    assert!(codes.iter().any(|d| d["code"] == "YS0027"), "{diagnostics}");
+    assert!(codes.iter().any(|d| d["code"] == "YS0035"), "{diagnostics}");
+
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
+    )
+    .unwrap();
+    assert!(response(&mut output, 2).is_null());
+    write_frame(
+        &mut input,
+        &json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    )
+    .unwrap();
+    input.flush().unwrap();
+    assert!(child.wait().unwrap().success());
+}

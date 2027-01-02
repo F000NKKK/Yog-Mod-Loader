@@ -1,0 +1,10 @@
+public sealed class InlineScalarInitializer {
+    public const i32 Width = 256;
+    private readonly u16 _low;
+    private readonly i32 _high;
+    public InlineScalarInitializer(u16 low, i32 high) {
+        _low = low;
+        _high = high;
+    }
+    public i32 Combined => _high + (i32)_low;
+}

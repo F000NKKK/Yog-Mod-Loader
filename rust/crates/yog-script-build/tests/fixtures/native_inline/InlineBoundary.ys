@@ -1,4 +1,6 @@
 public sealed class InlineBoundary {
+    public static i32 Decode(i32 high, i32 low) => high * InlineScalarInitializer.Width + low;
+
     public readonly f32 Arithmetic(f32 x, f32 y) {
         let shifted = x + y;
         return shifted * 0.5f32;
@@ -25,5 +27,25 @@ public sealed class InlineBoundary {
     public readonly f32 Branch(f32 x) {
         if (x > 0.0f32) { return x; }
         return -x;
+    }
+
+    public readonly u16 Replace(ref u16[] values, i32 index, u16 next) {
+        if (index >= 0 && index < values.Length) { values[index] = next; }
+        return next;
+    }
+
+    public readonly u16 RepeatedWrite(ref u16[] values, u16 next) {
+        for (let mut i = 0; i < values.Length; i += 1) {
+            values[i] = next;
+        }
+        return next;
+    }
+    public i32 Constant => 12;
+    public i32 Unbounded {
+        get {
+            let mut value = 0;
+            for (let mut i = 0; i < 10; i += 1) { value += i; }
+            return value;
+        }
     }
 }

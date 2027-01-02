@@ -82,10 +82,16 @@ fn block_position_does_not_invent_a_provider_wire_layout() {
     for source in [
         "mod M { [Provide(\"m:f\")] static i32 F(BlockPos pos) => pos.X; }",
         "mod M { [Provide(\"m:f\")] static BlockPos F(i32 x) => new BlockPos(x, 0, 0); }",
-        "mod M { static i32 F() { let mut pos = new BlockPos(0,0,0); pos = new BlockPos(1,2,3); return pos.X; } }",
     ] {
         assert!(lower("M.ys", source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn local_sdk_copy_positions_allow_reassignment_without_export_layout() {
+    let source = "mod M { static i32 F() { let mut pos = new BlockPos(0,0,0); pos = new BlockPos(1,2,3); return pos.X; } }";
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.code.contains("BlockPos"), "{}", native.code);
 }
 
 #[test]
@@ -514,6 +520,35 @@ fn raw_sdk_requests_preserve_unsigned_array_layout() {
         let bad = source.replace("u8[]", wrong);
         assert!(lower("M.ys", &bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn raw_broadcast_is_one_sdk_call_on_both_backends() {
+    let source = r#"mod M {
+        public static bool Broadcast(string channel, in u8[] payload) =>
+            Net.BroadcastToPlayers(channel, in payload);
+    }"#;
+    let native = lower("M.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert_eq!(
+        native
+            .code
+            .matches("event::net::BroadcastToPlayers")
+            .count(),
+        1
+    );
+    assert!(native.code.contains("payload: (&(v_payload)[..]).to_vec()"));
+    let checked = yog_script_analyze::check("M.ys", source);
+    let java = yog_script_java::compile("M.ys", source, &checked, "yogscript.m")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        java.source
+            .matches("YogServices.Net.BroadcastToPlayers.callScriptBytes(channel, payload)")
+            .count(),
+        1,
+        "{}",
+        java.source
+    );
 }
 
 #[test]

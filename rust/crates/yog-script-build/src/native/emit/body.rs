@@ -565,19 +565,25 @@ impl<'a> Body<'a> {
                 }
                 let t = ty(self.types, value)?;
                 if let Some(layout) = super::sdk_value::layout(t) {
-                    if *mutable
-                        || declared.as_ref().is_some_and(|ty| {
-                            super::sdk_value::declared(ty, self.types) != Some(layout)
-                        })
-                    {
-                        return Err(
-                            "native SDK value locals require immutable exact storage".into()
-                        );
+                    if declared.as_ref().is_some_and(|ty| {
+                        super::sdk_value::declared(ty, self.types) != Some(layout)
+                    }) {
+                        return Err("native SDK value locals require exact storage".into());
                     }
                     self.scope.require_sdk_dependency()?;
                     let value = self.emit(value)?;
-                    self.code
-                        .push_str(&format!("let {} = {value};\n", ident("v", &name.text)?));
+                    let qualifier = if *mutable {
+                        self.scope
+                            .mutable_sdk_value_locals
+                            .insert(Types::binding_id(name));
+                        "mut "
+                    } else {
+                        ""
+                    };
+                    self.code.push_str(&format!(
+                        "let {qualifier}{} = {value};\n",
+                        ident("v", &name.text)?
+                    ));
                     self.scope.nullable_values.remove(&name.text);
                     return Ok(());
                 }
@@ -832,6 +838,24 @@ impl<'a> Body<'a> {
                             .scope
                             .instance_field(place, self.types)
                             .is_some_and(|field| !self.scope.readonly_fields.contains(field)));
+                let sdk_value_replacement = super::sdk_value::layout(t).is_some()
+                    && ((matches!(place.kind, ExprKind::Ident(_))
+                        && self.types.local_binding(place).is_some_and(|binding| {
+                            self.scope.mutable_sdk_value_locals.contains(&binding)
+                        }))
+                        || self
+                            .scope
+                            .instance_field(place, self.types)
+                            .is_some_and(|field| !self.scope.readonly_fields.contains(field)));
+                if let ExprKind::Member { expr, .. } = &place.kind
+                    && self
+                        .types
+                        .of(expr)
+                        .and_then(super::sdk_value::layout)
+                        .is_some()
+                {
+                    return Err("native SDK value coordinates are readonly".into());
+                }
                 // Numerical SDK values are replaced as whole values, not opened
                 // as writable coordinate references (their public fields are readonly).
                 if let ExprKind::Member { expr, .. } = &place.kind
@@ -845,6 +869,7 @@ impl<'a> Body<'a> {
                 }
                 if !(op.is_none()
                     && (vector_replacement
+                        || sdk_value_replacement
                         || (self.scope.record_name(t).is_some()
                             && matches!(place.kind, ExprKind::Index { .. }))
                         || (self.scope.struct_name(t).is_some()

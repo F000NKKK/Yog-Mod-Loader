@@ -28,7 +28,7 @@ yog_api::net::send_to_server("mymod:hello", vec![1u8]);
 "#
 )]
 
-pub use yog_event::net::{SendToPlayer, send_to_player};
+pub use yog_event::net::{BroadcastToPlayers, SendToPlayer, broadcast_to_players, send_to_player};
 
 /// A channel the mod sends to the server on: any name, once the mod says
 /// it sends there (`[network] to_server = true`, the `to-server` feature).

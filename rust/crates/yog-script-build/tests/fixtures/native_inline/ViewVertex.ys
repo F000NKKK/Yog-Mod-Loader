@@ -1,2 +1,4 @@
 // A transformed vertex in view space, not a screen point.
-public record ViewVertex(f32 X, f32 Y, f32 Z);
+public record ViewVertex(f32 X, f32 Y, f32 Z) {
+    public readonly i32 Wrap(i32 index) => index % InlineScalarInitializer.Width;
+}

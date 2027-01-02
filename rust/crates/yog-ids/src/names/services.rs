@@ -122,6 +122,7 @@ names! {
     service_net {
         DOMAIN = crate::concatcp!(crate::service::PREFIX, crate::bus_word::NET, crate::sep::PATH),
         SEND_TO_PLAYER = crate::concatcp!(DOMAIN, "send_to_player"),
+        BROADCAST_TO_PLAYERS = crate::concatcp!(DOMAIN, "broadcast_to_players"),
         SEND_TO_SERVER = crate::concatcp!(DOMAIN, "send_to_server"),
     }
 

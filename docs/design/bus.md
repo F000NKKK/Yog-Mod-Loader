@@ -106,6 +106,26 @@ them generated), the payload schemas in Rust (`yog-data` `Schema`); Java
 gets a typed record per message generated from the same schema, so a Java
 mod writes `new YogServices.World.GetBlock(dim, pos).call()`.
 
+### Network broadcasts and ownership
+
+A broadcast is a single service request, not a series of per-player calls:
+
+```ys
+Net.BroadcastToPlayers(channel, in payload);
+```
+
+```rust
+yog_api::net::broadcast_to_players(channel, payload);
+```
+
+The host enumerates its own live players at dispatch time on the server
+thread. The decoded payload is shared for the fan-out; an off-thread caller
+queues one server job without waiting. The boolean means accepted, not
+acknowledged by clients. Work queued for a server that has stopped or been
+replaced is discarded. There is no player-name snapshot or per-recipient
+SDK request. A game handle is not an owned disposable resource; the current
+key-based `Player`, `Entity` and `World` handles do not own game objects.
+
 ## Actions: services the host provides (stage 3)
 
 Every action on the game (`YogServer`'s ~116 functions) is a service the

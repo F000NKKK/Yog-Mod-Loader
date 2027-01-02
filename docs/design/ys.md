@@ -909,6 +909,17 @@ static i64 Double(i64 x) => x * 2;
   the same checked callback. Record inputs, nullable records, record arrays,
   arbitrary reference classes and import-only text records are not enabled
   by this result contract.
+  Checked SDK Copy values also work in either direction: a
+  `Func<BlockPos, Point>` passes the original SDK value carriers,
+  including in sealed classes. No conversion, boxing, or wire encoding
+  is introduced. Nullable or array forms of those values remain separate
+  contracts, not implicitly enabled by this rule.
+  The same SDK values may occupy private fields of authored sealed
+  classes. Mutable fields accept whole values from non-readonly methods;
+  readonly fields and coordinates cannot be mutated. Explicitly mutable
+  locals may also replace the whole value, including in loops and branches.
+  The binding identity, exact value type and access mode are preserved.
+  No additional object identity, heap storage, or SDK service call is introduced.
 - The attributes are `Yog.Native`'s (`Service`, `Import`, `Event`,
   `Provide`): `using Yog.Native;`.
 - Run by the interpreter (`yog test`), an `extern` call panics unless the
@@ -950,8 +961,11 @@ remain independent, and cross-target calls are not introduced.
 checks the selected compilation unit and emits standalone Rust, including the
 unmodified VLSI fabrication quote and owned board geometry. `yog compile native`
 compiles that unit into a library for a separate Rust caller. Read-only `in`
-flat arrays become Rust slices, owned arrays move into their owner, and the
-compiler rejects attempts to mutate or escape a borrow. The project build packages native-selected, supported sources through the
+flat arrays become Rust slices; checked method `ref` loans of any of the
+eleven primitive numeric/boolean element types become exclusive mutable slices.
+They may write elements or forward the exclusive loan, not replace or escape
+the host allocation. Owned arrays move into their owner; the compiler rejects
+mutation through readonly borrows. The project build packages native-selected, supported sources through the
 mod Rust crate and exposes explicit native providers on the bus. This is not
 a complete native VM. Unsupported files are rejected instead of routed to JVM. Overrides cannot name nanites, generated files,
 or files outside `src/`. A different target is a build setting, not a
@@ -1085,7 +1099,10 @@ The pure native value boundary also accepts the existing SDK `BlockPos`
 as ordinary parameters and results of synchronous authored class methods.
 They use the canonical `yog_api` carriers, with immutable local construction
 and field reads and no boxing, allocation, or conversion to binary32 vectors.
-Both may be components of authored immutable records. A `Point` component
+Both may be components of authored immutable records and private readonly
+fields in sealed classes. Constructor parameters and constant-coordinate
+initializers retain the same inline carriers; they do not allocate another
+object or open mutable coordinate references. A `Point` component
 alone does not establish a cross-backend `Eq` or `Hash` proof: Rust IEEE
 comparison differs from Java record floating-point comparison. This value
 support does not grant access to new service/event/provider wire layouts or
@@ -1116,6 +1133,19 @@ two's-complement bit pattern. An unsigned comparison after the operation
 therefore behaves identically on both targets, including past the signed
 boundary. Checked unsigned arithmetic, unsigned division/remainder and
 32-bit unsigned arithmetic remain outside this native subset.
+
+Explicit native casts from `u8` to `u16` or `u32`, and from `u16` to
+`u32`, preserve the unsigned magnitude on both targets. No signed
+intermediate is needed.
+
+Small scalar-only positional record constructors and direct getters expose
+ordinary Rust inline hints to downstream crates. Eligible static scalar
+methods and checked constant references from another type participate in
+the same value-expression policy. Bounded readonly methods
+that mutate exclusive primitive array parameters also expose the hint when
+their control flow and value expressions are eligible, including the
+borrowed array length. The optimizer remains free to decline the hint;
+there is no forced inlining or change to array identity or bounds checks.
 
 Explicit unchecked casts between unsigned integers (including `u64`) and
 `f32`/`f64` preserve the unsigned magnitude, round to the nearest binary

@@ -4,6 +4,7 @@ import dev.yog.bus.YogServices.Block.SetRedstoneOutput;
 import dev.yog.bus.YogServices.Block.State;
 import dev.yog.bus.YogServices.World.Time;
 import dev.yog.bus.YogServices.Net.SendToPlayer;
+import dev.yog.bus.YogServices.Net.BroadcastToPlayers;
 import dev.yog.bus.YogServices.World.ScanRegion;
 import dev.yog.bus.YogTypes.PlacedBlock;
 import dev.yog.bus.YogServices.Entity.Nbt;
@@ -65,6 +66,11 @@ public class SdkWiringJvmProbe {
         equal(SendToPlayer.provide(req -> {
             packets.add(req);
             return req.player().equals("test:live");
+        }), true);
+        var broadcasts = new ArrayList<BroadcastToPlayers>();
+        equal(BroadcastToPlayers.provide(req -> {
+            broadcasts.add(req);
+            return req.channel().equals("test:live");
         }), true);
         var gifts = new ArrayList<GiveItem>();
         equal(GiveItem.provide(req -> { gifts.add(req); return req.player().equals("test:live"); }),true);
@@ -250,6 +256,27 @@ public class SdkWiringJvmProbe {
             equal(invoke("Send",packetArgs,"test:live","test:п🌍",invalid),false);
             equal(packets.size(),before);
         }
+        int onlineBefore = onlineReads.get(), sendBefore = packets.size();
+        var broadcastArgs = new Class<?>[]{String.class,int[].class};
+        for (int[] payload : new int[][]{new int[0],{0,127,128,255},all}) {
+            for (String channel : List.of("test:live","test:missing")) {
+                int count = broadcasts.size();
+                equal(invoke("Broadcast",broadcastArgs,channel,payload),channel.equals("test:live"));
+                equal(broadcasts.size()-count,1);
+                var request = broadcasts.get(count);
+                equal(request.channel(),channel);
+                equal(request.payload().length,payload.length);
+                for (int i=0;i<payload.length;i++) equal(Byte.toUnsignedInt(request.payload()[i]),payload[i]);
+            }
+        }
+        equal(onlineReads.get(),onlineBefore);
+        equal(packets.size(),sendBefore);
+        int broadcastBefore = broadcasts.size();
+        for (int[] invalid : new int[][]{{-1},{256},{42,256},null}) {
+            equal(invoke("Broadcast",broadcastArgs,"test:live",invalid),false);
+            equal(broadcasts.size(),broadcastBefore);
+        }
+        System.out.println("PASS 6 SDK broadcasts: exactly one request, no player lookups or per-player calls; 4 invalid arrays refused");
         System.out.println("PASS 12 SDK raw packet requests and 4 invalid arrays refused before provider");
         System.out.println("PASS 12 SDK text-list requests, Unicode, duplicate ordering and empty reply");
         System.out.println("PASS bounded scalar requests: 22 boundary calls and 4 nested calls; exactly-once source argument effects");

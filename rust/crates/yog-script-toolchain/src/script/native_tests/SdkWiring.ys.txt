@@ -122,4 +122,6 @@ mod Wiring {
     }
     static bool Send(string player, string channel, in u8[] payload) =>
         new Player(player).SendToPlayer(channel, in payload);
+    static bool Broadcast(string channel, in u8[] payload) =>
+        Net.BroadcastToPlayers(channel, in payload);
 }

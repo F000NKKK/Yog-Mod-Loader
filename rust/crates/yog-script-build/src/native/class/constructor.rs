@@ -263,6 +263,7 @@ impl<'a> Fields<'a> {
             } else if emit::text::written_string(&param.ty)
                 || emit::optional_scalar_type(&param.ty).is_some()
                 || emit::vector::declared(&param.ty, &checked.types).is_some()
+                || emit::sdk_value::declared(&param.ty, &checked.types).is_some()
             {
                 params.extend(super::method_parameters(
                     std::slice::from_ref(param),
@@ -311,8 +312,25 @@ impl<'a> Fields<'a> {
         if self.moved_dependencies.len() != constructor_scope.host_di_owned_parameters.len() {
             return Err("native constructor must store every owned Shared dependency".into());
         }
+        // Publish the MIR for small scalar-only value initialization, so the
+        // downstream crate can keep the fields in registers. Owned allocations
+        // and constructors with preinitialized fields are not eligible.
+        let hint = if decl.has(Modifier::Public)
+            && !ctor.body.stmts.is_empty()
+            && ctor.body.stmts.len() == self.kinds.len()
+            && ctor.body.stmts.len() <= 8
+            && ctor.params.iter().all(|param| param.pass.is_none()
+                && super::super::Scalar::parse(&param.ty).is_ok())
+            && ctor.body.stmts.iter().all(|stmt| matches!(stmt, Stmt::Assign { value, .. }
+                if checked.types.of(value).is_some_and(|ty| emit::local_scalar(ty).is_ok())
+                    && matches!(value.kind, ExprKind::Ident(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_))))
+        {
+            "#[inline]\n"
+        } else {
+            ""
+        };
         Ok(format!(
-            "{visibility}fn {symbol}({}) -> Self {{ {} }}\n",
+            "{hint}{visibility}fn {symbol}({}) -> Self {{ {} }}\n",
             params.join(", "),
             self.struct_literal()?
         ))

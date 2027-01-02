@@ -4,7 +4,7 @@
 use super::emit::{Scope, local_scalar};
 use yog_script_analyze::{
     Type, Types,
-    ast::{Binding, Decl, Expr, ExprKind, Method, MethodBody, Modifier, Stmt, TypeKind},
+    ast::{Binding, Decl, Expr, ExprKind, Method, MethodBody, Modifier, Pass, Stmt, TypeKind},
 };
 
 pub(super) fn hint(
@@ -13,9 +13,11 @@ pub(super) fn hint(
     types: &Types,
     scope: &Scope<'_>,
 ) -> &'static str {
+    if ref_write_candidate(declaration, method, types, scope) {
+        return "#[inline]\n";
+    }
     if !declaration.has(Modifier::Public)
-        || !declaration.has(Modifier::Readonly)
-        || declaration.has(Modifier::Static)
+        || !(declaration.has(Modifier::Readonly) || declaration.has(Modifier::Static))
         || !method
             .ret
             .as_ref()
@@ -65,10 +67,91 @@ fn written_value(ty: &yog_script_analyze::ast::Type, scope: &Scope<'_>) -> bool 
         return false;
     };
     args.is_empty()
-        && (matches!(
-            name.text.as_str(),
-            "i32" | "i64" | "u8" | "f32" | "f64" | "bool"
-        ) || scope.record_types.contains(name.text.as_str()))
+        && (super::Scalar::parse(ty).is_ok() || scope.record_types.contains(name.text.as_str()))
+}
+
+/// Export small, bounded primitive-buffer transitions to the downstream
+/// optimizer, where the actual slice and constant cursor values are known.
+/// This hint never changes borrowing rules or forces inlining.
+fn ref_write_candidate(
+    declaration: &Decl,
+    method: &Method,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> bool {
+    if !declaration.has(Modifier::Public)
+        || !declaration.has(Modifier::Readonly)
+        || declaration.has(Modifier::Static)
+        || !method
+            .ret
+            .as_ref()
+            .is_some_and(|ty| written_value(ty, scope))
+        || !method
+            .params
+            .iter()
+            .any(|param| param.pass == Some(Pass::Ref))
+        || method.params.iter().any(|param| match param.pass {
+            Some(Pass::Ref) => !matches!(
+                super::WireType::parse(&param.ty),
+                Ok(super::WireType::Array(_))
+            ),
+            None => !written_value(&param.ty, scope),
+            _ => true,
+        })
+    {
+        return false;
+    }
+    let Some(MethodBody::Block(block)) = method.body.as_ref() else {
+        return false;
+    };
+    let mut budget = 32;
+    block
+        .stmts
+        .iter()
+        .all(|stmt| ref_write_stmt(stmt, types, scope, &mut budget))
+}
+
+fn ref_write_stmt(stmt: &Stmt, types: &Types, scope: &Scope<'_>, budget: &mut usize) -> bool {
+    let Some(left) = budget.checked_sub(1) else {
+        return false;
+    };
+    *budget = left;
+    let value = |e| value_expression(e, types, scope);
+    match stmt {
+        Stmt::Local {
+            binding: Binding::One(_),
+            value: Some(expr),
+            mutable: false,
+            ..
+        }
+        | Stmt::Return(Some(expr), _) => value(expr),
+        Stmt::Assign {
+            place,
+            op: None,
+            value: rhs,
+        } => {
+            matches!(&place.kind, ExprKind::Index { expr, args, safe: false }
+                if scope.mutable_borrowed_parameter(expr, types)
+                    && args.len() == 1 && value(&args[0]))
+                && value(rhs)
+        }
+        Stmt::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            value(cond)
+                && ref_write_stmt(then, types, scope, budget)
+                && otherwise
+                    .as_ref()
+                    .is_none_or(|stmt| ref_write_stmt(stmt, types, scope, budget))
+        }
+        Stmt::Block(block) => block
+            .stmts
+            .iter()
+            .all(|stmt| ref_write_stmt(stmt, types, scope, budget)),
+        _ => false,
+    }
 }
 
 fn value_type(ty: &Type, scope: &Scope<'_>) -> bool {
@@ -86,6 +169,11 @@ fn value_expression(expr: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
     {
         return false;
     }
+    if scope.constant_reference(expr, types).is_some()
+        || scope.declaration_constant(expr, types).is_some()
+    {
+        return true;
+    }
     let value = |e| value_expression(e, types, scope);
     match &expr.kind {
         ExprKind::Int(_)
@@ -93,6 +181,18 @@ fn value_expression(expr: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
         | ExprKind::Unit { .. }
         | ExprKind::Bool(_)
         | ExprKind::Ident(_) => true,
+        ExprKind::Member {
+            expr,
+            name,
+            safe: false,
+        } if name.text == yog_script_ids::members::LENGTH
+            && types
+                .of(expr)
+                .is_some_and(|ty| matches!(ty, Type::Array(_, 1)))
+            && scope.mutable_borrowed_parameter(expr, types) =>
+        {
+            true
+        }
         ExprKind::Member {
             expr, safe: false, ..
         } => matches!(expr.kind, ExprKind::This) || value(expr),

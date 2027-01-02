@@ -65,11 +65,19 @@ public final class YogServerEvents {
 
     public static void serverStarted(MinecraftServer server) {
         NativeBridge.setServer(server);
+        dev.yog.YogServerNetwork.serverStarted(server);
         new YogEvents.Server.Life.Started(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().toString()).emit();
     }
 
     public static void serverStopping() {
-        new YogEvents.Server.Life.Stopping().emit();
+        try {
+            // Callbacks may still inspect the stopping world.
+            new YogEvents.Server.Life.Stopping().emit();
+        } finally {
+            // Reject new dispatches and discard work queued for this server.
+            dev.yog.YogServerNetwork.serverStopping();
+            PENDING_JOINS.clear();
+        }
     }
 
     /** The end of a server tick: joined players who are in the list now are announced, then the mods tick. */

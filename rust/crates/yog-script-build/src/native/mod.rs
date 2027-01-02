@@ -320,7 +320,7 @@ fn source<'a>(
                 .source(checked, decl, records, public_constants, classes);
         }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "record") {
-            return records.source(checked, decl, &classes.uses_sdk);
+            return records.source(checked, decl, &classes.uses_sdk, public_constants);
         }
         if matches!(&decl.kind, DeclKind::Type { word, .. } if word.text == "interface") {
             return class::interface_source(checked, decl, records, public_constants, classes);

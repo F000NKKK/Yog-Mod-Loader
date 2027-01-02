@@ -2,7 +2,7 @@
 readme = "README.md"
 repository = { workspace = true }
 name = "yog-event"
-version = "0.16.7"
+version = "0.16.8"
 edition = { workspace = true }
 rust-version = { workspace = true }
 authors = { workspace = true }

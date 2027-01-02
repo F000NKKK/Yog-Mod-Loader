@@ -32,7 +32,9 @@ impl Output {
         let Some(item) = item else {
             return Ok(Self::Void);
         };
-        if let Some(layout) = super::vector::declared(item, types) {
+        if let Some(layout) =
+            super::vector::declared(item, types).or_else(|| super::sdk_value::declared(item, types))
+        {
             return Ok(Self::ValueRecord(layout.into()));
         }
         if let TypeKind::Path { path, args } = &item.kind
@@ -175,7 +177,9 @@ pub(super) fn call(
         let output = match types.of(expression_node) {
             Some(Type::Void) => "()".into(),
             Some(t)
-                if scope.record_name(t).is_some() || super::vector::layout(t, types).is_some() =>
+                if scope.record_name(t).is_some()
+                    || super::vector::layout(t, types).is_some()
+                    || super::sdk_value::layout(t).is_some() =>
             {
                 scope.checked_type(t)?
             }

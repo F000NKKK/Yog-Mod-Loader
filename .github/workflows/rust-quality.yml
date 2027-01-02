@@ -206,6 +206,9 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - name: Build the Java 17 API and exercise host logging and activation
         run: ./fabric/gradlew --no-daemon -p "$GITHUB_WORKSPACE/java-api" -Pjava_release=17 jar hostLogProbe onceCycleProbe
+      - name: Server network dispatch contract
+        shell: bash
+        run: bash java-common/tests/server-network/probe.sh
       - name: Install media fixture tools
         run: |
           sudo apt-get update
