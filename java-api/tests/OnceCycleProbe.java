@@ -6,6 +6,10 @@ import dev.yog.script.Type;
 import dev.yog.script.dependencyinjection.ContainerBuilder;
 import dev.yog.script.dependencyinjection.Lifetime;
 import dev.yog.script.dependencyinjection.Scope;
+import dev.yog.script.dependencyinjection.ScopeLifetime;
+import dev.yog.script.threading.tasks.ActivationDependency;
+import dev.yog.script.threading.tasks.Task1;
+import dev.yog.script.TimeSpan;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -198,11 +202,77 @@ public final class OnceCycleProbe {
         scope.Dispose(); root.Dispose();
     }
 
+    private static void asyncLifetimeForwarding() {
+        ScopeLifetime scope = new ScopeLifetime();
+        Task1<Integer> pending = new Task1<>();
+        // A guarded task can be returned by an async service factory. A
+        // forwarding scope task must not conceal the owner's pending guard.
+        pending.guardPendingWait(() -> {
+            throw new IllegalStateException("guarded owner");
+        });
+        var resolved = scope.RunAsync(() -> pending.Task$ConfigureAwait(false));
+        boolean guarded = false;
+        try {
+            resolved.Wait(TimeSpan.FromMilliseconds(20));
+        } catch (IllegalStateException expected) {
+            guarded = expected.getMessage().equals("guarded owner");
+        }
+        // Even when the first resolve was initiated outside an AsyncOnce
+        // initialization, a later activation must see the real wait edge.
+        boolean cycle = false;
+        try {
+            ActivationDependency.link(pending, resolved);
+        } catch (IllegalStateException expected) {
+            cycle = expected.getMessage().contains("recursive AsyncOnce");
+        }
+        require(guarded, "async scope discarded the pending wait guard");
+        require(cycle, "async scope concealed the forwarding dependency");
+        require(scope.CloseAsync(dev.yog.script.collections.generic.List::new).IsFaulted(),
+                "disposal admitted during pending resolution");
+        pending.finish(23);
+        require(resolved.Result() == 23, "scope lost result");
+        scope.CloseAsync(dev.yog.script.collections.generic.List::new).Wait();
+
+        ScopeLifetime retry = new ScopeLifetime();
+        Task1<Integer> failed = new Task1<>();
+        var failure = retry.RunAsync(() -> failed);
+        failed.tryFail(new IllegalStateException("factory failed"));
+        require(failure.IsFaulted(), "scope lost failure");
+        Task1<Integer> cancelled = new Task1<>();
+        var cancellation = retry.RunAsync(() -> cancelled);
+        cancelled.tryCancel();
+        require(cancellation.IsCanceled(), "scope lost cancellation");
+        retry.CloseAsync(dev.yog.script.collections.generic.List::new).Wait();
+    }
+
+    private static void asyncLifetimePublicationRace() throws InterruptedException {
+        for (int round = 0; round < 100; round++) {
+            ScopeLifetime scope = new ScopeLifetime();
+            Task1<Integer> pending = new Task1<>();
+            AtomicReference<Throwable> unexpected = new AtomicReference<>();
+            CountDownLatch start = new CountDownLatch(1);
+            Thread producer = start(() -> {
+                await(start);
+                pending.finish(41);
+            }, unexpected);
+            start.countDown();
+            var resolved = scope.RunAsync(() -> pending.Task$ConfigureAwait(false));
+            require(resolved.Wait(TimeSpan.FromMilliseconds(5000)),
+                    "racing resolution was not published");
+            require(resolved.Result() == 41, "racing resolution lost its value");
+            join(producer);
+            noUnexpected(unexpected);
+            scope.CloseAsync(dev.yog.script.collections.generic.List::new).Wait();
+        }
+    }
+
     public static void main(String[] args) throws InterruptedException {
         for (int round = 0; round < 100; round++) crossThreadCycle();
         publicationAndRetry();
         for (int round = 0; round < 20; round++) contendedSuccess();
         diCycle();
-        System.out.println("PASS: 100 wait cycles, 160 concurrent reads, retry, interruption, null and real DI scope");
+        asyncLifetimeForwarding();
+        asyncLifetimePublicationRace();
+        System.out.println("PASS: 100 wait cycles, 160 concurrent reads, retry, interruption, null, DI cycles and async lifetime forwarding");
     }
 }

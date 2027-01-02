@@ -16,7 +16,7 @@ public final class ActivationDependency {
      * one predecessor. No path can already reference this result, so no
      * graph traversal or gate is needed before installing its observer.
      */
-    static void forwardNew(Task result, Task predecessor) {
+    public static void forwardNew(Task result, Task predecessor) {
         Task target = predecessor.observationTarget();
         if (!target.activationSettled()) {
             result.activationWait = target;

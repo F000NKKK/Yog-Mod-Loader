@@ -3,6 +3,7 @@ package dev.yog.script.dependencyinjection;
 import dev.yog.script.Func1;
 import dev.yog.script.collections.generic.List;
 import dev.yog.script.YsPanic;
+import dev.yog.script.threading.tasks.ActivationDependency;
 import dev.yog.script.threading.tasks.AsyncDisposal;
 import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
@@ -98,11 +99,10 @@ public final class ScopeLifetime {
             return task;
         }
         Task1<T> observed = new Task1<>();
-        // This forwarding task settles only when the inner activation does.
-        // Preserve the actual edge for independently initiated DI cycles.
-        if (dev.yog.script.AsyncOnce.hasActiveInitialization()) {
-            dev.yog.script.threading.tasks.ActivationDependency.link(observed, task);
-        }
+        // A later initializer may wait on an already-started resolution.
+        // Forward its real dependency and pending wait guard before exposing
+        // the result, regardless of the initiating execution context.
+        ActivationDependency.forwardNew(observed, task);
         task.onDoneUncaptured(() -> {
             leave();
             Throwable failure = task.failureOf();
