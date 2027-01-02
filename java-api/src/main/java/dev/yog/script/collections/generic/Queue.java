@@ -1,6 +1,5 @@
 package dev.yog.script.collections.generic;
 
-import java.util.ArrayDeque;
 import java.util.Iterator;
 
 /** Items first in, first out: Yog Script's {@code Queue<T>}. */
@@ -20,7 +19,7 @@ public class Queue<T> implements IReadOnlyCollection<T>, dev.yog.script.Typed {
 
     private static final String EMPTY = "the queue is empty";
 
-    private final ArrayDeque<T> items = new ArrayDeque<>();
+    private final DequeStorage<T> items = new DequeStorage<>();
 
     public Queue() {}
 

@@ -1,6 +1,5 @@
 package dev.yog.script.collections.generic;
 
-import java.util.ArrayDeque;
 import java.util.Iterator;
 
 /** Items last in, first out: Yog Script's {@code Stack<T>}, gone through from its top. */
@@ -20,7 +19,7 @@ public class Stack<T> implements IReadOnlyCollection<T>, dev.yog.script.Typed {
 
     private static final String EMPTY = "the stack is empty";
 
-    private final ArrayDeque<T> items = new ArrayDeque<>();
+    private final DequeStorage<T> items = new DequeStorage<>();
 
     public Stack() {}
 
