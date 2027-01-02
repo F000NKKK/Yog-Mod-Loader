@@ -50,8 +50,14 @@ pub const RGB332: &str = "Rgb332";
 
 /// Frame-scoped SDK contracts. The identity is a checked library declaration;
 /// the carrier is the single Rust SDK trait, not an object proxy or a mod-local copy.
-pub const NATIVE_LOANS: [(&str, &[&str], &str); 1] =
-    [("ICanvas2D", &GRAPHICS, "::yog_api::gfx_draw2d::Canvas2D")];
+pub const NATIVE_LOANS: [(&str, &[&str], &str); 2] = [
+    ("ICanvas2D", &GRAPHICS, "::yog_api::gfx_draw2d::Canvas2D"),
+    (
+        "IWorldSurface",
+        &GRAPHICS,
+        "::yog_api::gfx_gl::WorldSurface",
+    ),
+];
 
 /// Shared numerical value types.
 pub const NUMERICS: [&str; 2] = [ROOT, "Numerics"];

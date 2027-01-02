@@ -476,6 +476,15 @@ impl<'a> Records<'a> {
             vec![if is_readonly { "&self" } else { "&mut self" }.to_owned()]
         };
         for param in &method.params {
+            if is_struct && let Some(interface) = scope.interface_parameter(param, &checked.types) {
+                params.push(interface?);
+                let binding = Types::binding_id(&param.name);
+                scope.borrowed_parameters.insert(binding);
+                if param.pass == Some(Pass::Ref) {
+                    scope.mutable_borrowed_parameters.insert(binding);
+                }
+                continue;
+            }
             if is_struct && matches!(param.pass, Some(Pass::In | Pass::Ref)) {
                 if param.extension
                     || param.params

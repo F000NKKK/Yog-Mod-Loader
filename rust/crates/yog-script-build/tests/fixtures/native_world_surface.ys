@@ -1,0 +1,10 @@
+using System.Numerics;
+using Yog.Graphics;
+public readonly struct Surface(Vector3 origin, Vector3 right, Vector3 up) {
+    public readonly Vector3 Origin = origin;
+    public readonly Vector3 Right = right;
+    public readonly Vector3 Up = up;
+    public readonly void Draw(in IWorldSurface target) {
+        target.Draw(Origin, Right, Up);
+    }
+}

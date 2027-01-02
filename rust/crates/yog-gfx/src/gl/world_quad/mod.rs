@@ -6,6 +6,7 @@ use crate::core::{
     DataType, DrawMode, TEXTURED_QUAD_BYTES, TEXTURED_QUAD_VERTICES, TEXTURED_VERTEX_STRIDE,
     TEXTURED_VERTEX_UV_OFFSET,
 };
+use crate::graphics::Vec3;
 
 const VERTEX_SHADER: &str = "#version 330 core
 layout(location = 0) in vec3 pos;
@@ -109,11 +110,47 @@ impl WorldQuadRenderer {
         );
     }
 
+    /// Borrows a texture and this frame's context for world-space drawing.
+    /// The caller must have begun this frame and retains texture ownership.
+    pub fn surface<'a>(&'a self, ctx: &'a GfxContext, texture: &'a Texture) -> TexturedSurface<'a> {
+        TexturedSurface {
+            renderer: self,
+            ctx,
+            texture,
+        }
+    }
+
     /// Releases the owned pipeline; borrowed textures are never deleted.
     pub fn release(self, ctx: &GfxContext) {
         ctx.delete_vao(self.vao);
         ctx.delete_buffer(self.vbo);
         ctx.delete_shader(self.program);
+    }
+}
+
+/// Draws a textured world-space rectangle through a frame-scoped capability.
+/// The origin is at the bottom left; the axes include width and height.
+/// Texture identity is bound by the host, never exposed as a raw handle.
+pub trait WorldSurface {
+    fn draw(&self, origin: Vec3, right: Vec3, up: Vec3);
+}
+
+/// A borrowed drawing target. It owns neither the pipeline nor the texture.
+pub struct TexturedSurface<'a> {
+    renderer: &'a WorldQuadRenderer,
+    ctx: &'a GfxContext,
+    texture: &'a Texture,
+}
+
+impl WorldSurface for TexturedSurface<'_> {
+    fn draw(&self, origin: Vec3, right: Vec3, up: Vec3) {
+        let vertices = crate::core::textured_quad_bytes(
+            origin,
+            right,
+            up,
+            Vec3::from_array(self.ctx.camera_pos()),
+        );
+        self.renderer.draw(self.ctx, self.texture, &vertices);
     }
 }
 

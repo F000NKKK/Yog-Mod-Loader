@@ -65,6 +65,12 @@ remain caller policies; the renderer never owns the textures or frame context.
 Call `release(ctx)` on the render thread when finished; partial initialization
 is rolled back automatically.
 
+For a typed render target, borrow `renderer.surface(ctx, texture)` and pass it
+as `&dyn gl::WorldSurface` (or `in Yog.Graphics.IWorldSurface` in Yog Script).
+`Draw(origin, right, up)` uses the current frame camera and the borrowed
+texture. The target cannot outlive the renderer, frame context or texture,
+and does not transfer texture ownership.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

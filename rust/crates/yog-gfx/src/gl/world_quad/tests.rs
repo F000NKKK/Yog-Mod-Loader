@@ -243,3 +243,52 @@ fn failed_creation_rolls_back_only_live_handles() {
         assert_eq!(take_trace(), expected);
     }
 }
+
+#[test]
+fn bound_world_surface_draws_with_current_camera_and_texture() {
+    let table = fixture(None);
+    let ctx = unsafe { GfxContext::from_raw(&table) };
+    let renderer = WorldQuadRenderer::create(&ctx).unwrap();
+    take_trace();
+    for frame in 0..3 {
+        let mut next = table;
+        next.camera_pos = [frame as f32 * 4.0, -0.5, 1.25];
+        let ctx = unsafe { GfxContext::from_raw(&next) };
+        let texture = Texture {
+            handle: 100 + frame,
+        };
+        let target = renderer.surface(&ctx, &texture);
+        let origin = Vec3::new(1.0, 2.0, 3.0);
+        let right = Vec3::new(4.0, 0.0, 0.0);
+        let up = Vec3::new(0.0, 5.0, 0.0);
+        let target: &dyn WorldSurface = &target;
+        target.draw(origin, right, up);
+        assert_eq!(
+            take_trace(),
+            [
+                Call::Update(
+                    33,
+                    0,
+                    crate::core::textured_quad_bytes(
+                        origin,
+                        right,
+                        up,
+                        Vec3::from_array(next.camera_pos)
+                    )
+                    .to_vec()
+                ),
+                Call::Bind(0, texture.handle),
+                Call::Draw(22, 11, 0, 0, 6),
+            ]
+        );
+    }
+    renderer.release(&ctx);
+    assert_eq!(
+        take_trace(),
+        [
+            Call::DeleteVao(22),
+            Call::DeleteBuffer(33),
+            Call::DeleteShader(11)
+        ]
+    );
+}

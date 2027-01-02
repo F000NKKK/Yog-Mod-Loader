@@ -8,7 +8,7 @@ use yog_abi::YogStr;
 use crate::GfxContext;
 use crate::core::DataType;
 mod world_quad;
-pub use world_quad::{WorldQuadInitError, WorldQuadRenderer};
+pub use world_quad::{TexturedSurface, WorldQuadInitError, WorldQuadRenderer, WorldSurface};
 
 // ── Buffer ────────────────────────────────────────────────────────────────────
 

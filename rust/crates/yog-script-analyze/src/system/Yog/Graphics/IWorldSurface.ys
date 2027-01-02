@@ -1,0 +1,9 @@
+namespace Yog.Graphics;
+
+using System.Numerics;
+
+/// A borrowed, textured world drawing target, valid only during the render callback.
+/// The axes specify width and height; the host retains the texture and camera.
+public interface IWorldSurface {
+    readonly void Draw(Vector3 origin, Vector3 right, Vector3 up);
+}
