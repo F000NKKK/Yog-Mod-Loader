@@ -1,0 +1,20 @@
+((java.util.function.Supplier<String>) () -> {
+    if(!t.CountdownWorkScript.CountdownWork.Exercise().Result()) return "exercise";
+    if(!t.CountdownWorkScript.CountdownWork.Zero().Result()) return "zero";
+    try {
+        t.CountdownWorkScript.CountdownWork.Invalid().Result();
+        return "invalid accepted";
+    } catch (RuntimeException expected) {}
+    var gate = new dev.yog.script.threading.Countdown(2);
+    var first = t.CountdownWorkScript.CountdownWork.Read(gate,10);
+    var second = t.CountdownWorkScript.CountdownWork.Forward(gate,20);
+    if(first.IsCompleted()||second.IsCompleted()) return "early";
+    if(gate.Signal()||first.IsCompleted()||second.IsCompleted()) return "partial";
+    if(!gate.Signal()||first.Result()!=10||second.Result()!=20||!gate.IsSet()) return "final";
+    var input = new dev.yog.script.threading.tasks.TaskCompletionSource1<Integer>();
+    var separate = new dev.yog.script.threading.Countdown(1);
+    var joined = t.CountdownWorkScript.CountdownWork.ReadAfter(separate,input.Task());
+    input.SetResult(42);
+    if(joined.IsCompleted()||!separate.Signal()||joined.Result()!=42) return "separate";
+    return "PASS";
+}).get()

@@ -374,6 +374,18 @@ fn check_with_editor<'d>(
                     .map(String::as_str)
                     .eq(yog_script_ids::system::THREADING)
             });
+    let library_countdown = library_tasks
+        && own
+            .get(yog_script_ids::system::COUNTDOWN, 0)
+            .is_some_and(|ty| ty.library)
+        && own
+            .namespaces
+            .get(yog_script_ids::system::COUNTDOWN)
+            .is_some_and(|ns| {
+                ns.iter()
+                    .map(String::as_str)
+                    .eq(yog_script_ids::system::THREADING)
+            });
     let library_completion_sources = library_tasks
         && [0, 1].into_iter().all(|arity| {
             own.get(yog_script_ids::system::TASK_COMPLETION_SOURCE, arity)
@@ -535,6 +547,7 @@ fn check_with_editor<'d>(
             types.library_tasks = library_tasks;
             types.library_semaphore = library_semaphore;
             types.library_signal = library_signal;
+            types.library_countdown = library_countdown;
             types.library_di_scope = library_di_scope;
             types.library_di_builder = library_di_builder;
             types.library_registry = library_registry;

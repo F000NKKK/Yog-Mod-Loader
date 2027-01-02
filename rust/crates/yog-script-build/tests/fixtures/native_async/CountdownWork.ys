@@ -1,0 +1,59 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class CountdownWork {
+    public static async Task<i32> Read(Countdown gate, i32 value) {
+        let other = gate;
+        let pending = other.WaitAsync();
+        await pending;
+        await pending;
+        return value;
+    }
+
+    public static async Task<i32> Direct(Countdown gate, i32 value) {
+        await gate.WaitAsync();
+        return value;
+    }
+
+    public static async Task<i32> Forward(Countdown gate, i32 value) {
+        let alias = gate;
+        return await Direct(alias, value);
+    }
+
+    public static async Task<i32> ReadAfter(Countdown gate, Task<i32> input) {
+        await gate.WaitAsync();
+        return await input;
+    }
+
+    public static async Task<bool> Exercise() {
+        let gate = new Countdown(2);
+        let other = gate;
+        let first = gate.WaitAsync();
+        let second = other.WaitAsync();
+        let wasPending = !first.IsCompleted && !second.IsCompleted && !gate.IsSet;
+        other.AddCount();
+        gate.AddCount(2);
+        let added = other.CurrentCount == 5;
+        let partlySet = !gate.Signal(3);
+        other.Signal();
+        let remaining = gate.CurrentCount == 1 && !first.IsCompleted;
+        let finalSignal = other.Signal();
+        await first;
+        await second;
+        await gate.WaitAsync();
+        return wasPending && added && partlySet && remaining && finalSignal && gate.IsSet && gate.CurrentCount == 0;
+    }
+
+    public static async Task<bool> Zero() {
+        let gate = new Countdown(0);
+        await gate.WaitAsync();
+        return gate.IsSet && gate.CurrentCount == 0;
+    }
+
+    public static async Task<bool> Invalid() {
+        let gate = new Countdown(1);
+        let ready = new Countdown(0);
+        await ready.WaitAsync();
+        return gate.Signal(2);
+    }
+}

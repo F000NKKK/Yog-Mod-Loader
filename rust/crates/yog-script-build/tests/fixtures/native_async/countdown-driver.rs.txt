@@ -1,0 +1,29 @@
+fn main() {
+    use yog_script_runtime::Countdown;
+    let workers = NonZeroUsize::new(2).unwrap();
+    let plan = yog_scheduler_plan(workers);
+    assert_eq!(plan, SchedulerPlan::new(workers, DriverPlan::Compute));
+    let scheduler = Scheduler::from_plan(plan).unwrap();
+    assert!(*wait(YsCountdownWork::ys_Exercise().observe()).unwrap());
+    assert!(*wait(YsCountdownWork::ys_Zero().observe()).unwrap());
+    assert!(matches!(wait(YsCountdownWork::ys_Invalid().observe()), Err(TaskError::Fault(_))));
+    let gate = Countdown::new(2).unwrap();
+    let first = scheduler.with_context(|| YsCountdownWork::ys_Read(gate.clone(), 10));
+    let second = scheduler.with_context(|| YsCountdownWork::ys_Forward(gate.clone(), 20));
+    assert!(!first.is_completed() && !second.is_completed());
+    assert!(!gate.signal(1).unwrap());
+    assert!(!first.is_completed() && !second.is_completed());
+    assert!(gate.signal(1).unwrap());
+    assert_eq!(*wait(first.observe()).unwrap(), 10);
+    assert_eq!(*wait(second.observe()).unwrap(), 20);
+    assert!(gate.is_set());
+    let input = TaskCompletionSource::new();
+    let separate = Countdown::new(1).unwrap();
+    let joined = scheduler.with_context(|| YsCountdownWork::ys_ReadAfter(separate.clone(), input.task()));
+    assert!(!joined.is_completed());
+    assert!(input.try_set_result(42));
+    assert!(!joined.is_completed());
+    assert!(separate.signal(1).unwrap());
+    assert_eq!(*wait(joined.observe()).unwrap(), 42);
+    scheduler.shutdown(Duration::from_secs(1));
+}

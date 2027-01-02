@@ -19,6 +19,7 @@ pub const CANCELLATION_TOKEN: &str = "CancellationToken";
 pub const CANCELLATION_TOKEN_SOURCE: &str = "CancellationTokenSource";
 pub const SEMAPHORE: &str = "Semaphore";
 pub const SIGNAL: &str = "Signal";
+pub const COUNTDOWN: &str = "Countdown";
 pub const TIME_SPAN: &str = "TimeSpan";
 
 /// The namespace of the bundled task and awaiter declarations.

@@ -2106,3 +2106,52 @@ fn narrow_task_channel_and_join_payloads_match_real_jvm() {
     };
     assert_eq!(result, "PASS");
 }
+
+const COUNTDOWN_WORK: &str = include_str!("fixtures/native_async/CountdownWork.ys");
+
+#[test]
+fn countdown_preserves_eager_shared_completion_in_native_lowering() {
+    let source = [NativeSource {
+        name: "CountdownWork.ys",
+        text: COUNTDOWN_WORK,
+    }];
+    let code = lower_project_with_runtime(&source).unwrap().code;
+    assert!(code.contains(".wait_async()"), "{code}");
+    assert!(code.contains(".await_set().await?"), "{code}");
+    assert!(code.contains(".clone()"), "{code}");
+    assert!(!code.contains("DriverPlan::Timers"), "{code}");
+    run_native(
+        "CountdownWork.ys",
+        COUNTDOWN_WORK,
+        include_str!("fixtures/native_async/countdown-driver.rs.txt"),
+    );
+}
+
+#[test]
+fn countdown_source_matches_real_jvm() {
+    let Some(result) = support::run(
+        &[("CountdownWork.ys", COUNTDOWN_WORK)],
+        include_str!("fixtures/native_async/countdown-driver.java.txt"),
+    ) else {
+        return;
+    };
+    assert_eq!(result, "PASS");
+}
+
+#[test]
+fn countdown_refuses_shadowed_contract_and_blocking_or_mutable_handles() {
+    for source in [
+        "using System.Threading.Tasks; public sealed class Countdown { public Task WaitAsync() => Task.CompletedTask; } public sealed class Use { public static async Task<i32> Read(Countdown gate) { await gate.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Countdown gate) { let mut alias = gate; await alias.WaitAsync(); return 1; } }",
+        "using System.Threading; using System.Threading.Tasks; public sealed class Use { public static async Task<i32> Read(Countdown gate) { gate.Wait(); return 1; } }",
+    ] {
+        assert!(
+            lower_project_with_runtime(&[NativeSource {
+                name: "Use.ys",
+                text: source
+            }])
+            .is_err(),
+            "{source}"
+        );
+    }
+}

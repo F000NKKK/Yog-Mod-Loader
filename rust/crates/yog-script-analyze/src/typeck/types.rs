@@ -16,6 +16,7 @@ pub struct Types {
     pub(super) library_tasks: bool,
     pub(super) library_semaphore: bool,
     pub(super) library_signal: bool,
+    pub(super) library_countdown: bool,
     pub(super) library_di_scope: bool,
     pub(super) library_di_builder: bool,
     pub(super) library_registry: bool,
@@ -320,6 +321,11 @@ impl Types {
     /// True only for the bundled System.Threading.Signal.
     pub fn library_signal(&self) -> bool {
         self.library_signal
+    }
+
+    /// True only for the bundled System.Threading.Countdown.
+    pub fn library_countdown(&self) -> bool {
+        self.library_countdown
     }
 
     /// True only when both arities of the bundled completion source are unshadowed.

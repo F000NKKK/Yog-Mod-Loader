@@ -8,7 +8,8 @@ use yog_script_analyze::{
 use yog_script_ids::{
     members::FROM_RESULT,
     system::{
-        CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, SEMAPHORE, SIGNAL, TASK,
+        CANCELLATION_TOKEN, CHANNEL, CHANNEL_READER, CHANNEL_WRITER, COUNTDOWN, SEMAPHORE, SIGNAL,
+        TASK,
     },
 };
 
@@ -122,6 +123,9 @@ impl ReadyBody<'_> {
         }
         if expected == &Type::own(SIGNAL) {
             return self.signal_argument(&arg.value);
+        }
+        if expected == &Type::own(COUNTDOWN) {
+            return self.countdown_argument(&arg.value);
         }
         self.value_type(expected)?;
         self.copy_expression(&arg.value)
