@@ -240,3 +240,59 @@ fn direct_workspace_generation_runs_real_worker() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(Path::new(json["manifestPath"].as_str().unwrap()).is_file());
 }
+
+#[test]
+fn ide_native_partition_uses_fresh_content_constants() {
+    let project = Project::new("native-content");
+    let root = &project.0;
+    std::fs::write(
+        root.join("yog.toml"),
+        format!("{MANIFEST}\n[script]\ntarget='rust'\n"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("content")).unwrap();
+    let block = root.join("content/lamp.yblock");
+    std::fs::write(
+        &block,
+        r#"{ "name": "Lamp", "model": { "parent": "cube_all", "textures": { "all": "@texture:minecraft:block/stone" } } }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/Consumer.ys"),
+        "mod Consumer { public static bool Matches(string id) => id == Blocks.Lamp; }",
+    )
+    .unwrap();
+    assert!(!root.join(yog_ids::project::OBJ).exists());
+    let output = project.command(&["prepare"]);
+    assert_ok(&output);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !diagnostics.contains("IDE native script binding"),
+        "{diagnostics}"
+    );
+    let manifest = root.join(yog_ids::project::OBJ).join("Cargo.toml");
+    let graph = std::fs::read_to_string(&manifest).unwrap();
+    assert!(graph.contains("yog-script-native"), "{graph}");
+    let generated = root
+        .join(yog_ids::project::SCRIPT_GENERATED)
+        .join(yog_ids::script_target::RUST)
+        .join("src/Consumer.g.rs");
+    assert!(
+        std::fs::read_to_string(generated)
+            .unwrap()
+            .contains("ide-probe:lamp")
+    );
+    std::fs::remove_file(block).unwrap();
+    let output = project.command(&["prepare"]);
+    assert_ok(&output);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostics.contains("IDE native script binding"),
+        "{diagnostics}"
+    );
+    assert!(
+        !std::fs::read_to_string(manifest)
+            .unwrap()
+            .contains("yog-script-native")
+    );
+}

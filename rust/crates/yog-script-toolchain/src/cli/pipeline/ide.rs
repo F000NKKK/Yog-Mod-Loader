@@ -8,8 +8,8 @@ use crate::ui::yui;
 use crate::{content, diagnostics, yres};
 
 use super::prepare::{
-    prepare_dependency_imports, publish_dependency_imports, read_meta, resolve_metadata,
-    restore_lock, write_cargo_graph,
+    generate_content, prepare_dependency_imports, publish_dependency_imports, read_meta,
+    resolve_metadata, restore_lock, write_cargo_graph,
 };
 use super::steps::warn_all;
 
@@ -21,10 +21,14 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     let root = project_root()?;
     let mut meta = read_meta(&root)?;
     meta.pin_api_for_editor(&root);
-    let (refs, generated) = resources(&root, &mut meta);
+    let (refs, mut generated) = resources(&root, &mut meta);
     let benches = benchmarks(&root);
-    // Guarantee a crate root even for a newly-created Script-only project,
-    // before best-effort content generation.
+    // Best-effort content bindings belong in the same declaration snapshot
+    // as resource bindings, before checking the native partition.
+    if let Err(error) = generate_content(&root, &meta, &refs, &mut generated) {
+        partial("content bindings", error);
+    }
+    // Generate a crate root even for a newly-created Script-only project.
     let mut imports = Vec::new();
     let native =
         match crate::script::targets::TargetPlan::read(&root, &meta).and_then(|mut targets| {
@@ -43,7 +47,6 @@ pub(crate) fn prepare() -> Result<PathBuf, String> {
     if let Err(error) = publish_dependency_imports(&root, &build_dir, &meta, imports, false) {
         partial("Rust export contracts", error);
     }
-    generate_content(&root, &meta, &refs);
     generate_screens(&root, &refs);
     if let Err(error) =
         script_lib::write(&root, root.join(content::GENERATED_FILE).is_file(), native)
@@ -97,18 +100,6 @@ fn benchmarks(root: &Path) -> Vec<bench::BenchFile> {
         return Vec::new();
     }
     benches
-}
-
-fn generate_content(root: &Path, meta: &YogToml, refs: &yres::Refs) {
-    match content::compile(root, &meta.id, refs) {
-        Ok(content) => {
-            warn_all(&content.warnings);
-            if let Err(error) = content::write_source(root, &content) {
-                partial("content bindings", error);
-            }
-        }
-        Err(error) => partial("content bindings", error),
-    }
 }
 
 fn generate_screens(root: &Path, refs: &yres::Refs) {

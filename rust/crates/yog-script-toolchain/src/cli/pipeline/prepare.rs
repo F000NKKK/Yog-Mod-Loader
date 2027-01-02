@@ -45,22 +45,20 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
     let resources = yres::compile(&root, &meta.id)?;
     warn_all(&resources.warnings);
     yres::write_sources(&root, &resources)?;
-    let generated = resources
+    let mut generated = resources
         .script_source()
         .map(|source| (yres::GENERATED_SCRIPT.to_owned(), source))
         .into_iter()
         .collect();
-    let native =
-        crate::script::native::generate_with_declarations(&root, &meta, &targets, &generated)?;
     resolve_metadata(&mut meta, &resources.refs)
         .map_err(|e| diagnostics::failed(build_problem::MANIFEST, e))?;
     yui::set_resource_refs(&resources.refs);
     // Blocks and items: models, states, loot, lang and their Rust glue.
-    let content = content::compile(&root, &meta.id, &resources.refs)?;
-    warn_all(&content.warnings);
-    // Before the Yog Script's check: its generated source is one of the
-    // mod's sources.
-    content::write_source(&root, &content)?;
+    let content = generate_content(&root, &meta, &resources.refs, &mut generated)?;
+    // Both backends see the same freshly generated IDs, including on clean
+    // workspaces. Native lowering takes declarations, not stale obj files.
+    let native =
+        crate::script::native::generate_with_declarations(&root, &meta, &targets, &generated)?;
     // Yog Script: read and resolved, its errors stop the build.
     generate_screens(&root)?;
     crate::script::check_project(&root, &content.ids, &targets)?;
@@ -77,6 +75,23 @@ pub(crate) fn prepare() -> Result<Prepared, String> {
         content,
         jvm,
     })
+}
+
+/// Generate content for both build and IDE before native lowering. The
+/// generated file also supplies these declarations to the JVM source graph.
+pub(super) fn generate_content(
+    root: &Path,
+    meta: &YogToml,
+    refs: &yres::Refs,
+    generated: &mut BTreeMap<String, String>,
+) -> Result<content::Compiled, String> {
+    let content = content::compile(root, &meta.id, refs)?;
+    warn_all(&content.warnings);
+    content::write_source(root, &content)?;
+    if let Some(script) = &content.script {
+        generated.insert(content::GENERATED_SCRIPT.to_owned(), script.clone());
+    }
+    Ok(content)
 }
 
 /// Resolve declared exports before either script backend checks its source,
@@ -415,4 +430,86 @@ pub(crate) fn resolve_metadata(meta: &mut YogToml, refs: &yres::Refs) -> Result<
 
 pub(crate) fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| format!("writing {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::manifest::parse_yog_toml;
+    use std::fs;
+
+    #[test]
+    fn generated_content_reaches_native_and_jvm_on_clean_and_changed_projects() {
+        let root = std::env::temp_dir().join(format!(
+            "yog-content-pipeline-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::create_dir_all(root.join("content")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        let config =
+            "[mod]\nid='probe'\n[script]\ntarget='jvm'\n[script.files]\n'src/Native.ys'='rust'\n";
+        fs::write(root.join(MANIFEST), config).unwrap();
+        fs::write(
+            root.join("src/Native.ys"),
+            "mod Native { public static bool Matches(string id) => id == Blocks.Lamp; }",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/Client.ys"),
+            "public static class Client { public static string Id() => Blocks.Lamp; }",
+        )
+        .unwrap();
+        let block = root.join("content/lamp.yblock");
+        fs::write(
+            &block,
+            r#"{ "name": "Lamp", "model": { "parent": "cube_all", "textures": { "all": "@texture:minecraft:block/stone" } } }"#,
+        )
+        .unwrap();
+        let meta = parse_yog_toml(config).unwrap();
+        let targets = TargetPlan::read(&root, &meta).unwrap();
+        let refs = yres::Refs::default();
+        assert!(!root.join(yog_ids::project::OBJ).exists());
+
+        let mut generated = BTreeMap::new();
+        let content = generate_content(&root, &meta, &refs, &mut generated).unwrap();
+        assert_eq!(
+            generated[content::GENERATED_SCRIPT],
+            fs::read_to_string(root.join(content::GENERATED_SCRIPT)).unwrap()
+        );
+        crate::script::native::generate_with_declarations(&root, &meta, &targets, &generated)
+            .unwrap();
+        crate::script::check_project(&root, &content.ids, &targets).unwrap();
+        crate::script::jvm::generate(&root, &meta, &content.ids, &targets).unwrap();
+        let generated_native = root
+            .join(yog_ids::project::SCRIPT_GENERATED)
+            .join(yog_ids::script_target::RUST)
+            .join("src/Native.g.rs");
+        assert!(
+            fs::read_to_string(generated_native)
+                .unwrap()
+                .contains("probe:lamp")
+        );
+
+        fs::remove_file(block).unwrap();
+        let mut generated = BTreeMap::new();
+        let empty = generate_content(&root, &meta, &refs, &mut generated).unwrap();
+        assert!(!generated.contains_key(content::GENERATED_SCRIPT));
+        assert!(!root.join(content::GENERATED_SCRIPT).exists());
+        assert!(
+            crate::script::native::generate_with_declarations(&root, &meta, &targets, &generated)
+                .is_err()
+        );
+        assert!(crate::script::check_project(&root, &empty.ids, &targets).is_err());
+    }
 }
