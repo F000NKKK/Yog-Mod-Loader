@@ -11,7 +11,7 @@
 ## 依赖
 
 ```sh
-cargo add yog-event@0.16.5
+cargo add yog-event@0.16.6
 ```
 
 普通模组通常只需 [yog-api](https://crates.io/crates/yog-api) facade。

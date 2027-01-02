@@ -11,7 +11,7 @@
 ## Подключение
 
 ```sh
-cargo add yog-event@0.16.5
+cargo add yog-event@0.16.6
 ```
 
 Модам обычно достаточно фасада [yog-api](https://crates.io/crates/yog-api).
