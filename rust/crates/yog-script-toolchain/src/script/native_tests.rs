@@ -585,7 +585,7 @@ fn async_source_selects_the_runtime_dependency_without_a_user_switch() {
 #[test]
 fn shared_models_are_actual_inputs_to_both_compilers() {
     let f = Fixture::new();
-    let config = "[mod]\nid='mixed-probe'\n[script.files]\n'src/CellState.ys'='shared'\n'src/Column.ys'='shared'\n'src/NativeReader.ys'='rust'\n";
+    let config = "[mod]\nid='mixed-probe'\n[script.files]\n'src/CellState.ys'='shared'\n'src/Column.ys'='shared'\n'src/Stamp.ys'='shared'\n'src/Position.ys'='shared'\n'src/NativeReader.ys'='rust'\n";
     fs::write(
         f.0.join("src/Column.ys"),
         r#"
@@ -597,6 +597,35 @@ fn shared_models_are_actual_inputs_to_both_compilers() {
             public i32 this[i32 index] { get => _ranks[index]; }
         }
     "#,
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("src/Stamp.ys"),
+        r#"
+        public readonly struct Stamp(u64 version) {
+            public readonly u64 Version = version;
+            public readonly bool Newer(u64? previous) {
+                if (previous == null) { return true; }
+                return Version > previous;
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("src/Position.ys"),
+        r#"
+        public struct Position(i32 x, i32 y) {
+            public i32 X = x;
+            public i32 Y = y;
+            public readonly i32 Sum() => X + Y;
+            public static i32 CopyCheck(Position original) {
+                let mut copy = original;
+                copy.X = 23;
+                return original.Sum() * 100 + copy.Sum();
+            }
+        }
+        "#,
     )
     .unwrap();
     fs::write(f.0.join("src/NativeReader.ys"), "public sealed class NativeReader { public readonly i32 Read(in Column column, CellState state) => column[0] + column.Count + state.Value; }").unwrap();
@@ -624,12 +653,12 @@ fn shared_models_are_actual_inputs_to_both_compilers() {
     let obj = f.0.join(yog_ids::project::OBJ);
     let native = obj.join(CRATE).join(SOURCE);
     let generated = fs::read_to_string(&native).unwrap();
-    for file in ["CellState", "Column", "NativeReader"] {
+    for file in ["CellState", "Column", "Stamp", "Position", "NativeReader"] {
         assert!(generated.contains(&format!("src/{file}.g.rs")));
     }
     assert!(!generated.contains("Ui.g.rs"));
     let java = crate::script::jvm::generate(&f.0, &meta, &[], &plan).unwrap();
-    let published: Vec<_> = ["CellState", "Column", "Ui"]
+    let published: Vec<_> = ["CellState", "Column", "Position", "Stamp", "Ui"]
         .iter()
         .map(|name| {
             f.0.join(yog_ids::project::SCRIPT_GENERATED)
@@ -645,7 +674,7 @@ fn shared_models_are_actual_inputs_to_both_compilers() {
 
     // Compile from the actual generated Rust inputs, through a separate host crate.
     fs::write(obj.join(MANIFEST), "[package]\nname='shared-probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nyog-script-native={path='yog-script-native'}\n[[bin]]\nname='probe'\npath='../src/probe.rs'\n").unwrap();
-    fs::write(f.0.join("src/probe.rs"), "use yog_script_native::{YsCellState,YsColumn,YsNativeReader};fn main(){let column=YsColumn::new(vec![23,7],2);assert_eq!(YsNativeReader::new().ys_Read(&column,YsCellState::new(7)),32)}").unwrap();
+    fs::write(f.0.join("src/probe.rs"), "use yog_script_native::{YsCellState,YsColumn,YsStamp,YsPosition,YsNativeReader};fn main(){let column=YsColumn::new(vec![23,7],2);assert_eq!(YsNativeReader::new().ys_Read(&column,YsCellState::new(7)),32);let stamp=YsStamp::new(u64::MAX);assert!(stamp.ys_Newer(None));assert!(stamp.ys_Newer(Some(1u64<<63)));assert!(!stamp.ys_Newer(Some(u64::MAX)));let mut pos=YsPosition::new(7,11);assert_eq!(YsPosition::ys_CopyCheck(pos),1834);pos.f_X=23;assert_eq!(pos.ys_Sum(),34)}").unwrap();
     for release in [false, true] {
         let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
         command
@@ -688,7 +717,7 @@ fn shared_models_are_actual_inputs_to_both_compilers() {
     };
     yog_script_build::compile_published_jar(&java, &published, &build, &jar).unwrap();
     let caller = f.0.join("Probe.java");
-    fs::write(&caller,"class Probe { public static void main(String[] args) { if(yogscript.mixed_probe.UiScript.Ui.Run()!=32) throw new AssertionError(); } }").unwrap();
+    fs::write(&caller,"class Probe { public static void main(String[] args) { if(yogscript.mixed_probe.UiScript.Ui.Run()!=32) throw new AssertionError(); var stamp=new yogscript.mixed_probe.StampScript.Stamp(-1L); if(!stamp.Newer(null)||!stamp.Newer(Long.MIN_VALUE)||stamp.Newer(-1L)) throw new AssertionError(); var pos=new yogscript.mixed_probe.PositionScript.Position(7,11); if(yogscript.mixed_probe.PositionScript.Position.CopyCheck(pos)!=1834) throw new AssertionError(); pos.X=23; if(pos.Sum()!=34) throw new AssertionError(); } }").unwrap();
     let result = Command::new(java_tool("java"))
         .arg("--class-path")
         .arg(std::env::join_paths([&jar, &api]).unwrap())

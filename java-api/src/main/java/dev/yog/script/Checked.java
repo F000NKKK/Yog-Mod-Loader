@@ -100,7 +100,7 @@ public final class Checked {
         if (Double.isNaN(v) || v < 0 || v >= U64_END) {
             throw new YsPanic(OVERFLOW, at);
         }
-        return v < Long.MAX_VALUE ? (long) v : java.math.BigDecimal.valueOf(v).toBigInteger().longValue();
+        return dev.yog.script.host.UInt64.FromDouble(v);
     }
 
     /** 2^64: the first {@code double} past a {@code u64}'s range. */

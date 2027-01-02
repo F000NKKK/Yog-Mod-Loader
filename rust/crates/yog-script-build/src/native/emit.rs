@@ -1340,8 +1340,14 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
                     | (Type::I32 | Type::I64 | Type::F64, Type::F32)
                     | (Type::I32 | Type::I64, Type::F64)
                     | (Type::F32, Type::I32 | Type::I64 | Type::F64)
-                    | (Type::U8 | Type::U16 | Type::U32, Type::F32 | Type::F64)
-                    | (Type::F32 | Type::F64, Type::U8 | Type::U16 | Type::U32)
+                    | (
+                        Type::U8 | Type::U16 | Type::U32 | Type::U64,
+                        Type::F32 | Type::F64
+                    )
+                    | (
+                        Type::F32 | Type::F64,
+                        Type::U8 | Type::U16 | Type::U32 | Type::U64
+                    )
             ) =>
         {
             // Signed widening sign-extends; u8/u32 widening zero-extends.

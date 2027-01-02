@@ -12,6 +12,28 @@ public final class UInt64 {
 
     private UInt64() {}
 
+    // Generated primitive conversions. Fold the low bit into the shifted
+    // magnitude before rounding, so even values just above a halfway point
+    // round exactly once. Scaling by two is exact for this range.
+    public static float ToSingle(long value) {
+        return value >= 0 ? (float) value :
+            (float) ((value >>> 1) | (value & 1L)) * 2.0f;
+    }
+
+    public static double ToDouble(long value) {
+        return value >= 0 ? (double) value :
+            (double) ((value >>> 1) | (value & 1L)) * 2.0;
+    }
+
+    // Unchecked float casts saturate, including NaN and infinities.
+    // Subtracting the exact power of two preserves the high unsigned bit.
+    public static long FromDouble(double value) {
+        if (!(value > 0.0)) return 0L;
+        if (value >= 0x1.0p64) return -1L;
+        if (value >= 0x1.0p63) return ((long) (value - 0x1.0p63)) | Long.MIN_VALUE;
+        return (long) value;
+    }
+
     public static long Parse(java.lang.String s) {
         try {
             return java.lang.Long.parseUnsignedLong(s.strip());

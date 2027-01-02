@@ -941,7 +941,7 @@ target = "jvm"
 "src/Models/CellRankColumn.ys" = "shared"
 ```
 
-The shared target admits one plain record or sealed model class per authored
+The shared target admits one plain record, struct or sealed model class per authored
 file without lifecycle/provider attributes. Both checked backends consume the
 same source snapshot and emit separate authoritative inputs; object instances
 remain independent, and cross-target calls are not introduced.
@@ -1109,6 +1109,15 @@ two's-complement bit pattern. An unsigned comparison after the operation
 therefore behaves identically on both targets, including past the signed
 boundary. Checked unsigned arithmetic, unsigned division/remainder and
 32-bit unsigned arithmetic remain outside this native subset.
+
+Explicit unchecked casts between unsigned integers (including `u64`) and
+`f32`/`f64` preserve the unsigned magnitude, round to the nearest binary
+floating value, and truncate/saturate on conversion back to an unsigned
+integer (NaN maps to zero). The JVM preserves all 64 bits in its `long`
+carrier: conversion neither interprets the sign bit as negative nor
+rounds through decimal text. Checked JVM floating-to-`u64` casts use the
+same exact binary conversion after the existing range check. Native
+checked casts and other implicit coercion cases are not claimed here.
 
 Native mod methods can take the built-in `string` as a borrowed `&str` and
 create local aliases or rebind local strings. `Action<string>` and

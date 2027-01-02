@@ -170,7 +170,8 @@ fn validate_shared_model(name: &str, text: &str) -> Result<(), String> {
         let DeclKind::Type { word, body, .. } = &decl.kind else {
             return false;
         };
-        (word.text == "record" || (word.text == "class" && decl.has(Modifier::Sealed)))
+        (matches!(word.text.as_str(), "record" | "struct")
+            || (word.text == "class" && decl.has(Modifier::Sealed)))
             && decl.attributes.is_empty()
             && body.iter().all(|member| member.attributes.is_empty())
     }) && types.next().is_none();
@@ -178,7 +179,7 @@ fn validate_shared_model(name: &str, text: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "script.files: {name:?}: shared requires one plain record or sealed model class, not a mod, provider or lifecycle declaration"
+            "script.files: {name:?}: shared requires one plain record, struct or sealed model class, not a mod, provider or lifecycle declaration"
         ))
     }
 }
@@ -259,6 +260,37 @@ mod tests {
     }
 
     #[test]
+    fn shared_routes_authored_value_structs_into_both_backends() {
+        let config = config("[script.files]\n'src/cost/Quote.ys'='shared'\n");
+        for text in [
+            "public readonly struct Quote(i32 cost) { public readonly i32 Cost = cost; }",
+            "public struct Quote(i32 cost) { private i32 _cost = cost; public i32 Cost => _cost; }",
+        ] {
+            let plan = TargetPlan::resolve(
+                Some(&config),
+                vec![("src/cost/Quote.ys".into(), text.into())],
+                false,
+            )
+            .unwrap();
+            assert!(plan.rust_sources().map(|source| source.text).eq([text]));
+            assert_eq!(plan.targets["src/cost/Quote.ys"], ScriptTarget::Shared);
+            let dir = std::env::temp_dir().join(format!(
+                "yog-shared-struct-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            assert!(!dir.exists());
+            assert_eq!(
+                plan.jvm_sources(&dir).unwrap(),
+                vec![("src/cost/Quote.ys".to_owned(), text.to_owned())]
+            );
+        }
+    }
+
+    #[test]
     fn shared_refuses_duplicate_lifecycle_or_provider_declarations() {
         let config = config("[script.files]\n'src/cost/Quote.ys'='shared'\n");
         for text in [
@@ -266,6 +298,8 @@ mod tests {
             "[Provide(\"demo:q\")] public sealed class Quote {}",
             "public sealed class Quote { [Provide(\"demo:q\")] public static i32 Run() => 1; }",
             "public class Quote {}",
+            "[Provide(\"demo:q\")] public readonly struct Quote(i32 Cost) {}",
+            "public struct Quote(i32 x) { [Provide(\"demo:q\")] public static i32 Run() => 1; }",
             "public record Quote(i32 Cost); public record Second(i32 Cost);",
         ] {
             let error = TargetPlan::resolve(

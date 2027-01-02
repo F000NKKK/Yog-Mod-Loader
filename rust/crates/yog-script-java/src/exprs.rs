@@ -218,6 +218,30 @@ impl Gen<'_> {
                             };
                             format!("(({INT}) ({v}) & {mask})")
                         }
+                        // A JVM long carries the unsigned word's bits, not
+                        // its magnitude. Use the same exact conversion in
+                        // generated code, without boxing or decimal storage.
+                        None if types.0 == Some(&Type::U64)
+                            && matches!(types.1, Some(Type::F32 | Type::F64)) =>
+                        {
+                            let method = if types.1 == Some(&Type::F32) {
+                                "ToSingle"
+                            } else {
+                                "ToDouble"
+                            };
+                            format!(
+                                "{RUNTIME}.host.{}.{method}({v})",
+                                yog_script_ids::clr::UINT64
+                            )
+                        }
+                        None if matches!(types.0, Some(Type::F32 | Type::F64))
+                            && types.1 == Some(&Type::U64) =>
+                        {
+                            format!(
+                                "{RUNTIME}.host.{}.FromDouble({v})",
+                                yog_script_ids::clr::UINT64
+                            )
+                        }
                         // Float-to-unsigned casts truncate toward zero, then
                         // saturate to the authored storage width. Java's long
                         // conversion already maps NaN to zero and evaluates v once.

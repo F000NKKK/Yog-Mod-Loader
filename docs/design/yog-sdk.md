@@ -50,7 +50,7 @@ independent of the tooling SDK version. One authored-source snapshot is
 partitioned before generation: Rust-selected files are lowered together, the
 JVM-selected files and generated JVM bindings are compiled into Java jars,
 and `.yns` remains JVM-only. Shared model files participate in both
-compilation units from the same authored snapshot. Only one plain record or
+compilation units from the same authored snapshot. Only one plain record, struct or
 sealed model class per file is allowed, without lifecycle/provider attributes;
 both backends must independently accept its types and bodies. The ordinary mod build links and packages both.
 
