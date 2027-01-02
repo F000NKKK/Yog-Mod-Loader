@@ -2,6 +2,7 @@
 //! `dev.yog.bus`): a service's record called, an event's listened to, a
 //! payload's fields read.
 
+pub use yog_event::bounded_integer;
 use yog_event::java;
 
 use crate::typeck::surface::SURFACE;

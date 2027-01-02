@@ -24,5 +24,5 @@ pub use wire::event::{Event, EventInfo, all};
 pub use wire::handles::{Entity, Player, SUBJECTS, World};
 pub use wire::message::{Message, keyed};
 pub use wire::phase::EventPhase;
-pub use wire::service::{Service, ServiceInfo, services};
+pub use wire::service::{Service, ServiceInfo, bounded_integer, services};
 pub use yog_core::Point;

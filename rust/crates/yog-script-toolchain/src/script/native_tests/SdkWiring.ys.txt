@@ -95,4 +95,12 @@ mod Wiring {
         let right = player.Info();
         return (left == null ? 0 : 1) + (right == null ? 0 : 2);
     }
+    static bool Give(string name, string item, i64 count) => new Player(name).GiveItem(item, count);
+    static bool SetSlotChecked(string name, i64 slot, string dim) =>
+        new Player(name).SetSlot(slot, "minecraft:stone", new World(dim).Time() ?? (i64)1);
+    static bool ApplyEffect(string uuid, i32 amplifier) =>
+        new Entity(uuid).AddEffect("minecraft:speed", 1, amplifier, true);
+    static bool NestedBounded(string name, i64 slot, i32 amplifier) =>
+        new Player(name).SetSlot(slot, "minecraft:stone",
+            new Entity(name).AddEffect("minecraft:speed", 1, amplifier, true) ? (i64)1 : (i64)0);
 }

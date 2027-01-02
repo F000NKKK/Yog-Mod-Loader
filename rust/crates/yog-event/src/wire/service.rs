@@ -61,6 +61,23 @@ impl ServiceInfo {
     }
 }
 
+/// A narrow integer whose checked SDK representation is wider than its schema.
+/// Unlike `u64`/`usize` (whose signed model stores raw bits), these bounds
+/// describe the complete wire value. Both code generators reject invalid values.
+pub fn bounded_integer(shape: &Shape) -> Option<(i64, i64)> {
+    match shape {
+        Shape::Int { min, max }
+            if matches!(
+                (*min, *max),
+                (-128, 127) | (0, 255) | (-32768, 32767) | (0, 65535) | (0, 4294967295)
+            ) =>
+        {
+            Some((*min, *max))
+        }
+        _ => None,
+    }
+}
+
 /// Each domain's actions.
 const ACTIONS: &[fn() -> Vec<ServiceInfo>] = &[
     crate::advancement::actions,

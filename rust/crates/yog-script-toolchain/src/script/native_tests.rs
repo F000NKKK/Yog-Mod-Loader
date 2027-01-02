@@ -1112,11 +1112,13 @@ fn native_sdk_calls_go_through_real_generated_mod_and_packed_bus() {
                 yog_data::Shape::Str => Some("text"),
                 yog_data::Shape::Bool => Some("flag"),
                 yog_data::Shape::Int { min, max }
-                    if (min, max) == (i64::from(i32::MIN), i64::from(i32::MAX)) =>
+                    if min >= i64::from(i32::MIN) && max <= i64::from(i32::MAX) =>
                 {
                     Some("number")
                 }
-                yog_data::Shape::Int { min, max } if (min, max) == (i64::MIN, i64::MAX) => {
+                yog_data::Shape::Int { min, max }
+                    if (min, max) == (i64::MIN, i64::MAX) || (min, max) == (0, 4294967295) =>
+                {
                     Some("longValue")
                 }
                 yog_data::Shape::Float { bits: 32 } => Some("floatValue"),

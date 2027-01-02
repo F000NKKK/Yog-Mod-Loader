@@ -7,6 +7,9 @@ import dev.yog.bus.YogServices.World.ScanRegion;
 import dev.yog.bus.YogTypes.PlacedBlock;
 import dev.yog.bus.YogServices.Entity.Nbt;
 import dev.yog.bus.YogServices.Player.Info;
+import dev.yog.bus.YogServices.Player.GiveItem;
+import dev.yog.bus.YogServices.Player.SetSlot;
+import dev.yog.bus.YogServices.Entity.AddEffect;
 import dev.yog.bus.YogTypes.PlayerInfo;
 import dev.yog.bus.YogTypes.BlockPos;
 import java.util.ArrayList;
@@ -48,7 +51,14 @@ public class SdkWiringJvmProbe {
             outputs.add(req);
             return req.dim().equals("test:live");
         }),true);
-        equal(Time.provide(req -> req.dim().equals("test:live") ? 9_000_000_000L : null),true);
+        var timeReads = new java.util.concurrent.atomic.AtomicInteger();
+        equal(Time.provide(req -> { timeReads.incrementAndGet(); return req.dim().equals("test:live") ? 9_000_000_000L : null; }),true);
+        var gifts = new ArrayList<GiveItem>();
+        equal(GiveItem.provide(req -> { gifts.add(req); return req.player().equals("test:live"); }),true);
+        var slots = new ArrayList<SetSlot>();
+        equal(SetSlot.provide(req -> { slots.add(req); return req.player().equals("test:live"); }),true);
+        var effects = new ArrayList<AddEffect>();
+        equal(AddEffect.provide(req -> { effects.add(req); return true; }),true);
         var stateReads = new java.util.concurrent.atomic.AtomicInteger();
         equal(State.provide(req -> {
             equal(req.pos(),pos);
@@ -162,6 +172,40 @@ public class SdkWiringJvmProbe {
             equal(invoke("PlayerHandle",playerArg,key),expected);
             equal(playerReads.get()-before,2);
         }
+        for (long count : new long[]{Long.MIN_VALUE,-1,0,1,4294967295L,4294967296L,Long.MAX_VALUE}) {
+            int before = gifts.size();
+            boolean valid = count >= 0 && count <= 4294967295L;
+            equal(invoke("Give",new Class<?>[]{String.class,String.class,long.class},"test:live","п🌍",count),valid);
+            equal(gifts.size()-before,valid ? 1 : 0);
+            if (valid) equal(gifts.get(gifts.size()-1),new GiveItem("test:live","п🌍",count));
+        }
+        for (int amp : new int[]{Integer.MIN_VALUE,-1,0,1,255,256,Integer.MAX_VALUE}) {
+            int before = effects.size();
+            boolean valid = amp >= 0 && amp <= 255;
+            equal(invoke("ApplyEffect",new Class<?>[]{String.class,int.class},"test:live",amp),valid);
+            equal(effects.size()-before,valid ? 1 : 0);
+            if (valid) equal(effects.get(effects.size()-1),new AddEffect("test:live","minecraft:speed",1,amp,true));
+        }
+        for (long slot : new long[]{-1,0,4294967295L,4294967296L}) {
+            for (String dim : List.of("test:live","test:missing")) {
+                int before = timeReads.get(), calls = slots.size();
+                boolean valid = slot >= 0 && slot <= 4294967295L && dim.equals("test:missing");
+                equal(invoke("SetSlotChecked",new Class<?>[]{String.class,long.class,String.class},"test:live",slot,dim),valid);
+                equal(timeReads.get()-before,1);
+                equal(slots.size()-calls,valid ? 1 : 0);
+                if (valid) equal(slots.get(slots.size()-1),new SetSlot("test:live",slot,"minecraft:stone",1));
+            }
+        }
+        for (long slot : new long[]{-1,0}) {
+            for (int amp : new int[]{-1,1}) {
+                int effectBefore = effects.size(), slotBefore = slots.size();
+                equal(invoke("NestedBounded",new Class<?>[]{String.class,long.class,int.class},"test:live",slot,amp),slot >= 0);
+                equal(effects.size()-effectBefore,amp >= 0 ? 1 : 0);
+                equal(slots.size()-slotBefore,slot >= 0 ? 1 : 0);
+                if (slot >= 0) equal(slots.get(slots.size()-1),new SetSlot("test:live",0,"minecraft:stone",amp >= 0 ? 1 : 0));
+            }
+        }
+        System.out.println("PASS bounded scalar requests: 22 boundary calls and 4 nested calls; exactly-once source argument effects");
         System.out.println("PASS JVM SDK frames: world redstone, absent result, world time, nullable owned text (28 exactly-once calls), flat SDK PlayerInfo (24 exactly-once calls), region records (2 exactly-once calls), stable handle subjects (22 calls)");
     }
 }

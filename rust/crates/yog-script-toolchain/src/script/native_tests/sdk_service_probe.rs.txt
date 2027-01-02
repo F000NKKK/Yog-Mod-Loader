@@ -1,5 +1,9 @@
 use yog_api::{BlockPos, PlacedBlock, PlayerInfo, Service};
-use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::Nbt, game::ModLoaded, player::Info, world::{ScanRegion, Time}};
+use yog_api::event::{block::{Place, RedstonePower, SetRedstoneOutput, State}, entity::{Nbt, AddEffect}, game::ModLoaded, player::{Info, GiveItem, SetSlot}, world::{ScanRegion, Time}};
+static GIFTS: Mutex<Vec<(String, String, u32)>> = Mutex::new(Vec::new());
+static SLOTS: Mutex<Vec<(String, u32, String, u32)>> = Mutex::new(Vec::new());
+static EFFECTS: Mutex<Vec<(String, String, i32, u8, bool)>> = Mutex::new(Vec::new());
+static TIME_READS: AtomicUsize = AtomicUsize::new(0);
 static REGION_READS: AtomicUsize = AtomicUsize::new(0);
 static PLAYER_READS: AtomicUsize = AtomicUsize::new(0);
 static NBT_READS: AtomicUsize = AtomicUsize::new(0);
@@ -71,7 +75,22 @@ unsafe extern "C" fn sdk_call(_: *mut c_void, id: u32, bytes: YogBytes, reply: *
     } else if id == address(ModLoaded::ADDRESS) {
         let Some(request) = ModLoaded::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         (request.id == "yog-pipes").to_bytes()
+    } else if id == address(GiveItem::ADDRESS) {
+        let Some(request) = GiveItem::from_bytes(bytes) else { panic!("out-of-range GiveItem escaped") };
+        let accepted = request.player == "test:live";
+        GIFTS.lock().unwrap().push((request.player, request.item, request.count));
+        accepted.to_bytes()
+    } else if id == address(SetSlot::ADDRESS) {
+        let Some(request) = SetSlot::from_bytes(bytes) else { panic!("out-of-range SetSlot escaped") };
+        let accepted = request.player == "test:live";
+        SLOTS.lock().unwrap().push((request.player, request.slot, request.item, request.count));
+        accepted.to_bytes()
+    } else if id == address(AddEffect::ADDRESS) {
+        let Some(request) = AddEffect::from_bytes(bytes) else { panic!("out-of-range AddEffect escaped") };
+        EFFECTS.lock().unwrap().push((request.uuid, request.effect, request.duration, request.amplifier, request.particles));
+        true.to_bytes()
     } else if id == address(Time::ADDRESS) {
+        TIME_READS.fetch_add(1, Ordering::Relaxed);
         let Some(request) = Time::from_bytes(bytes) else { return status::BAD_PAYLOAD };
         (request.dim == "test:live").then_some(9_000_000_000i64).to_bytes()
     } else {
@@ -171,5 +190,45 @@ fn main() {
         assert_eq!(yog_script_native::ys_PlayerHandle(key), if present {3} else {0});
         assert_eq!(PLAYER_READS.load(Ordering::Relaxed)-before,2);
     }
+    for count in [i64::MIN, -1, 0, 1, i64::from(u32::MAX), i64::from(u32::MAX)+1, i64::MAX] {
+        let before = GIFTS.lock().unwrap().len();
+        let expected = u32::try_from(count).ok();
+        assert_eq!(yog_script_native::ys_Give("test:live", "п🌍", count), expected.is_some());
+        let gifts = GIFTS.lock().unwrap();
+        assert_eq!(gifts.len()-before, usize::from(expected.is_some()));
+        if let Some(value) = expected { assert_eq!(gifts.last().unwrap(), &("test:live".into(), "п🌍".into(), value)); }
+    }
+    for amplifier in [i32::MIN, -1, 0, 1, 255, 256, i32::MAX] {
+        let before = EFFECTS.lock().unwrap().len();
+        let expected = u8::try_from(amplifier).ok();
+        assert_eq!(yog_script_native::ys_ApplyEffect("test:live", amplifier), expected.is_some());
+        let effects = EFFECTS.lock().unwrap();
+        assert_eq!(effects.len()-before, usize::from(expected.is_some()));
+        if let Some(value) = expected { assert_eq!(effects.last().unwrap(), &("test:live".into(), "minecraft:speed".into(), 1, value, true)); }
+    }
+    for slot in [-1, 0, i64::from(u32::MAX), i64::from(u32::MAX)+1] {
+        for dim in ["test:live", "test:missing"] {
+            let before = TIME_READS.load(Ordering::Relaxed);
+            let calls = SLOTS.lock().unwrap().len();
+            let valid = u32::try_from(slot).is_ok() && dim == "test:missing";
+            assert_eq!(yog_script_native::ys_SetSlotChecked("test:live",slot,dim),valid);
+            assert_eq!(TIME_READS.load(Ordering::Relaxed)-before,1);
+            let slots = SLOTS.lock().unwrap();
+            assert_eq!(slots.len()-calls,usize::from(valid));
+            if valid { assert_eq!(slots.last().unwrap(), &("test:live".into(),slot as u32,"minecraft:stone".into(),1)); }
+        }
+    }
+    for slot in [-1, 0] {
+        for amp in [-1, 1] {
+            let effect_before = EFFECTS.lock().unwrap().len();
+            let slot_before = SLOTS.lock().unwrap().len();
+            assert_eq!(yog_script_native::ys_NestedBounded("test:live", slot, amp), slot >= 0);
+            assert_eq!(EFFECTS.lock().unwrap().len()-effect_before, usize::from(amp >= 0));
+            let slots = SLOTS.lock().unwrap();
+            assert_eq!(slots.len()-slot_before, usize::from(slot >= 0));
+            if slot >= 0 { assert_eq!(slots.last().unwrap(), &("test:live".into(),0,"minecraft:stone".into(),u32::from(amp >= 0))); }
+        }
+    }
+    println!("PASS bounded scalar requests: 22 boundary calls and 4 nested calls; exactly-once source argument effects");
     println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (36 exactly-once calls), region records (4 exactly-once calls), stable handle subjects (34 calls)");
 }

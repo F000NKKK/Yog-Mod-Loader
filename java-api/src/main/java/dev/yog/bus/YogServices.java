@@ -420,6 +420,7 @@ public final class YogServices {
             }
 
             public boolean call() {
+                if (this.count < 0L || this.count > 4294967295L) return false;
                 YogMessage r = YogBus.call(YogBus.keyed(YogNames.ServiceBlock.INSERT, blockId), packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -1515,6 +1516,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceBlock.USE_ITEM;
 
             public boolean call() {
+                if (this.face < 0L || this.face > 255L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -2188,6 +2190,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceBlock.INVENTORY_SLOT;
 
             public YogTypes.Stack call() {
+                if (this.slot < 0L || this.slot > 4294967295L) return null;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -2360,6 +2363,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceBlock.SET_INVENTORY_SLOT;
 
             public boolean call() {
+                if (this.slot < 0L || this.slot > 4294967295L || this.count < 0L || this.count > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -7667,6 +7671,7 @@ public final class YogServices {
                 public static final String ADDRESS = YogNames.ServiceClientControl.SELECT_SLOT;
 
                 public boolean call() {
+                    if (this.slot < 0L || this.slot > 4294967295L) return false;
                     YogMessage r = YogBus.call(Address.AT, packedFrame());
                     if (r.ok() && !r.isEmpty()) {
                         try {
@@ -11263,6 +11268,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceEntity.ADD_EFFECT;
 
             public boolean call() {
+                if (this.amplifier < 0L || this.amplifier > 255L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -14209,6 +14215,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceItem.SPAWN;
 
             public String call() {
+                if (this.count < 0L || this.count > 4294967295L) return null;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -14476,6 +14483,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceItem.SET_ENTITY_STACK;
 
             public boolean call() {
+                if (this.count < 0L || this.count > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -15684,6 +15692,7 @@ public final class YogServices {
             }
 
             public boolean call() {
+                if (this.id < 0L || this.id > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -16353,6 +16362,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceNanite.CALL;
 
             public Object call() {
+                if (this.member < 0L || this.member > 4294967295L) return null;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -16481,6 +16491,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceNanite.GET;
 
             public Object call() {
+                if (this.member < 0L || this.member > 4294967295L) return null;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -16620,6 +16631,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServiceNanite.SET;
 
             public boolean call() {
+                if (this.member < 0L || this.member > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -17341,6 +17353,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServicePlayer.GIVE_ITEM;
 
             public boolean call() {
+                if (this.count < 0L || this.count > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -18131,6 +18144,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServicePlayer.SET_SLOT;
 
             public boolean call() {
+                if (this.slot < 0L || this.slot > 4294967295L || this.count < 0L || this.count > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -19038,6 +19052,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServicePlayer.SLOT_ITEM;
 
             public YogTypes.Stack call() {
+                if (this.slot < 0L || this.slot > 4294967295L) return null;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -19199,6 +19214,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServicePlayer.SET_SLOT_ITEM;
 
             public boolean call() {
+                if (this.slot < 0L || this.slot > 4294967295L || this.count < 0L || this.count > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -19861,6 +19877,7 @@ public final class YogServices {
             public static final String ADDRESS = YogNames.ServicePlayer.PLACE_BLOCK_FROM_SLOT;
 
             public boolean call() {
+                if (this.slot < 0L || this.slot > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -22496,6 +22513,7 @@ public final class YogServices {
             }
 
             public boolean call() {
+                if (this.handle < 0L || this.handle > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -22614,6 +22632,7 @@ public final class YogServices {
             }
 
             public boolean call() {
+                if (this.handle < 0L || this.handle > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -22721,6 +22740,7 @@ public final class YogServices {
             }
 
             public boolean call() {
+                if (this.handle < 0L || this.handle > 4294967295L) return false;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {
@@ -22828,6 +22848,7 @@ public final class YogServices {
             }
 
             public YogTypes.Picture call() {
+                if (this.handle < 0L || this.handle > 4294967295L) return null;
                 YogMessage r = YogBus.call(Address.AT, packedFrame());
                 if (r.ok() && !r.isEmpty()) {
                     try {

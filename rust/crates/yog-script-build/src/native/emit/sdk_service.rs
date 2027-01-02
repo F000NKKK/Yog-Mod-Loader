@@ -57,7 +57,7 @@ fn render(
             return Err("native SDK handle needs an exact string subject field".into());
         };
         let subject = handle_subject(receiver, types, scope)?;
-        values.push(format!("{name}: {subject}"));
+        values.push((name.as_str(), subject, false));
         fields = rest;
     } else if !group_path(receiver, types) {
         return Err("native static SDK service requires a group reference".into());
@@ -67,15 +67,47 @@ fn render(
     }
     for ((name, shape, ty), arg) in fields.iter().zip(args) {
         let value = argument(arg, shape, ty, types, scope)?;
-        values.push(format!("{name}: {value}"));
+        values.push((name.as_str(), value, yog::bounded_integer(shape).is_some()));
     }
-    let fields = values.join(", ");
     let reply = reply(&service.reply)?;
     uses_sdk.set(true);
-    Ok(format!(
+    // Evaluate every source argument once and in source order before deciding
+    // whether the complete request is in range. No wrapped/truncated value
+    // ever reaches the provider; the SDK default matches a rejected request.
+    let checked = values.iter().any(|(_, _, bounded)| *bounded);
+    let mut setup = String::new();
+    let mut conversions = Vec::new();
+    let mut patterns = Vec::new();
+    let fields = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, value, bounded))| {
+            if !checked {
+                return format!("{name}: {value}");
+            }
+            let local = format!("__ys_sdk_{i}");
+            setup.push_str(&format!("let {local} = {value}; "));
+            if bounded {
+                conversions.push(format!("::core::convert::TryInto::try_into({local}),"));
+                patterns.push(format!("Ok({local}),"));
+            }
+            format!("{name}: {local}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let call = format!(
         "(::yog_api::call(&{} {{ {fields} }}).unwrap_or_default(){reply})",
         service.rust_type
-    ))
+    );
+    if checked {
+        let conversions = conversions.join(" ");
+        let patterns = patterns.join(" ");
+        Ok(format!(
+            "({{ {setup}match ({conversions}) {{ ({patterns}) => {call}, _ => ::core::default::Default::default() }} }})"
+        ))
+    } else {
+        Ok(call)
+    }
 }
 
 /// The same checked subject catalogue used by the JVM represents a handle by
@@ -190,7 +222,8 @@ fn argument(
         Shape::Bool | Shape::Float { .. } => expression(&arg.value, types, scope),
         Shape::Int { min, max }
             if (*min, *max) == (i64::from(i32::MIN), i64::from(i32::MAX))
-                || (*min, *max) == (i64::MIN, i64::MAX) =>
+                || (*min, *max) == (i64::MIN, i64::MAX)
+                || yog::bounded_integer(shape).is_some() =>
         {
             expression(&arg.value, types, scope)
         }

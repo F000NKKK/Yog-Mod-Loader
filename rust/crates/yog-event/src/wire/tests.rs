@@ -127,3 +127,22 @@ fn actions_answer_defaults_without_a_bus() {
             .is_empty()
     );
 }
+
+#[test]
+fn narrow_integer_validation_excludes_full_width_and_unsigned_bit_carriers() {
+    use yog_data::Schema;
+    for (shape, expected) in [
+        (i8::shape(), Some((-128, 127))),
+        (u8::shape(), Some((0, 255))),
+        (i16::shape(), Some((-32768, 32767))),
+        (u16::shape(), Some((0, 65535))),
+        (u32::shape(), Some((0, 4294967295))),
+        (i32::shape(), None),
+        (i64::shape(), None),
+        (u64::shape(), None),
+        (usize::shape(), None),
+        (bool::shape(), None),
+    ] {
+        assert_eq!(bounded_integer(&shape), expected);
+    }
+}
