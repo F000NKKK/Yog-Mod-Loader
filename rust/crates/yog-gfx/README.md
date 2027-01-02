@@ -50,6 +50,14 @@ impl MyRenderer {
 }
 ```
 
+## Textured world quads
+
+`core::textured_quad_bytes(origin, right, up, camera)` packs six camera-relative
+XYZ/UV vertices into a fixed 120-byte array, without allocating or calling
+the GPU. Use the shared `TEXTURED_VERTEX_STRIDE`, `TEXTURED_VERTEX_UV_OFFSET`
+and `TEXTURED_QUAD_VERTICES` constants with the vertex buffer; the UV origin
+is at the top left. The vectors use the shared `graphics::Vec3` type.
+
 ## Source and verification
 
 From the repository’s rust/ directory:

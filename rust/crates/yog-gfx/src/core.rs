@@ -45,3 +45,48 @@ pub enum IndexWidth {
     U16,
     U32,
 }
+
+/// Number of vertices in a textured quad rendered as two triangles.
+pub const TEXTURED_QUAD_VERTICES: u32 = 6;
+/// Interleaved XYZ and UV float components, in bytes.
+pub const TEXTURED_VERTEX_STRIDE: u32 = 5 * size_of::<f32>() as u32;
+/// UV byte offset in a textured vertex.
+pub const TEXTURED_VERTEX_UV_OFFSET: u32 = 3 * size_of::<f32>() as u32;
+/// Fixed byte size of a textured quad, with no heap allocation.
+pub const TEXTURED_QUAD_BYTES: usize = (TEXTURED_QUAD_VERTICES * TEXTURED_VERTEX_STRIDE) as usize;
+
+/// Packs a world-space quad as two camera-relative triangles for a vertex buffer.
+///
+/// The origin is at the bottom left, the two axis vectors contain the width
+/// and height. The UV origin is at the top left. No GPU calls or allocation
+/// are performed; callers own the transform and the texture.
+pub fn textured_quad_bytes(
+    origin: yog_graphics::Vec3,
+    right: yog_graphics::Vec3,
+    up: yog_graphics::Vec3,
+    camera: yog_graphics::Vec3,
+) -> [u8; TEXTURED_QUAD_BYTES] {
+    const CORNERS: [(f32, f32); TEXTURED_QUAD_VERTICES as usize] = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+    ];
+    let mut result = [0; TEXTURED_QUAD_BYTES];
+    for ((a, b), vertex) in CORNERS.into_iter().zip(
+        result
+            .as_chunks_mut::<{ TEXTURED_VERTEX_STRIDE as usize }>()
+            .0,
+    ) {
+        let p = origin + right * a + up * b - camera;
+        for (value, bytes) in [p.x, p.y, p.z, a, 1.0 - b]
+            .into_iter()
+            .zip(vertex.as_chunks_mut::<{ size_of::<f32>() }>().0)
+        {
+            bytes.copy_from_slice(&value.to_ne_bytes());
+        }
+    }
+    result
+}

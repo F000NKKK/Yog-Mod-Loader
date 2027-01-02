@@ -50,6 +50,15 @@ impl MyRenderer {
 }
 ```
 
+## Текстурированные поверхности в мире
+
+`core::textured_quad_bytes(origin, right, up, camera)` формирует шесть
+XYZ/UV-вершин относительно камеры в массиве из 120 байт без аллокаций
+и вызовов GPU. Общие константы `TEXTURED_VERTEX_STRIDE`,
+`TEXTURED_VERTEX_UV_OFFSET` и `TEXTURED_QUAD_VERTICES` задают формат
+буфера; начало UV находится в левом верхнем углу. Векторы имеют общий тип
+`graphics::Vec3`.
+
 ## Проверки и исходники
 
 Из каталога rust/ репозитория:

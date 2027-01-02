@@ -50,6 +50,14 @@ impl MyRenderer {
 }
 ```
 
+## 世界空间纹理四边形
+
+`core::textured_quad_bytes(origin, right, up, camera)` 将相对于相机的六个
+XYZ/UV 顶点打包到固定的 120 字节数组，无堆分配或 GPU 调用。
+顶点缓冲区使用共享常量 `TEXTURED_VERTEX_STRIDE`、
+`TEXTURED_VERTEX_UV_OFFSET` 和 `TEXTURED_QUAD_VERTICES`；UV 原点在左上角，
+向量使用共享的 `graphics::Vec3` 类型。
+
 ## 检查和源代码
 
 在仓库 rust/ 目录：
