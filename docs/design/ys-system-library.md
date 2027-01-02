@@ -2452,14 +2452,16 @@ reuse the native semaphore's existing single/linked observation storage
 and are detached on success, cancellation, closure and channel drop;
 no forwarding task or timer is introduced.
 
-JVM token overloads reuse the guarded channel dequeue and cancellable
-readiness observer. The read loops over readiness until an item is actually
-acquired or closure/cancellation settles the originally returned Task.
-A cancelled readiness observer cannot consume an item; checking the token
-at the dequeue gate prevents a cancelled receive from removing one.
-There is no scheduler worker dedicated to a materialized read. A saved
-operation is independently active even before its authored observer awaits
-it; cancellation after successful delivery does not undo that delivery.
+JVM `ReadAsync` uses the same eager FIFO admission rule as the native
+materialized receive: the writer removes the next read authority under the
+channel monitor, then publishes its value and readiness outside the monitor.
+A readiness callback or unrelated `TryRead` cannot steal the selected item.
+Cancellation owns only a request still queued; after selection it cannot
+revoke either the receive or a detached readiness observation. Closure
+settles every detached receive and readiness Task even if an observer throws.
+The returned read Task is active independently of observers and no
+readiness continuation, polling loop or scheduler worker forwards its result.
+`ReadAllAsync` retains its existing fused, non-reserving readiness traversal.
 Direct native scalar awaits retain the existing drop-safe, cancellation-first
 poll semantics. This is not a general native object payload or arbitrary
 async iterator ABI extension.
@@ -2644,3 +2646,15 @@ Computed read-only class properties can return the exact bundled
 use the SDK carriers by value, and JVM getters preserve value-copy
 semantics; a caller cannot mutate the class's stored vector through a
 returned value. This does not open a new serialized service ABI.
+
+### Readonly collection properties backed by owned storage
+
+A sealed authored class may expose an exact readonly `List<T>` field through
+a computed `IReadOnlyList<T>` property. The native backend checks that the
+backing field is readonly and its concrete contiguous layout exactly matches
+the checked interface element type. It emits a receiver-bound slice, not a
+second vector or a dynamic interface object. Count, exact readonly indexing,
+lexical element loans, foreach and explicit `in IReadOnlyList<T>` forwarding
+use that same borrowed storage. Computed temporaries, mutable backing fields,
+mutable/owning element access, and unproven conversions remain rejected.
+The JVM retains the original list and element references.

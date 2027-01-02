@@ -29,6 +29,40 @@
     try{empty.Writer().Complete();return "reader observer ignored";}catch(IllegalArgumentException expectedFailure){}
     if(wait1.Result()||wait2.Result()||!empty.Reader().Completion().IsCompletedSuccessfully())return "all readers settled";
 
+    for(var mode:modes) {
+        var ordered=t.ChannelProbeScript.ChannelProbe.Bounded(1,mode);
+        var ready=ordered.Reader().WaitToReadAsync();
+        var first=ordered.Reader().ReadAsync();
+        var second=ordered.Reader().ReadAsync();
+        var stolen=new java.util.concurrent.atomic.AtomicReference<Integer>();
+        ready.onDoneUncaptured(()->stolen.set(ordered.Reader().TryRead()));
+        if(!ordered.Writer().TryWrite(11)||stolen.get()!=null||!first.IsCompletedSuccessfully()
+            ||first.Result()!=11||second.IsCompleted()||!ready.Result())return "queued read admission";
+        if(!ordered.Writer().WriteAsync(22).IsCompletedSuccessfully()||second.Result()!=22
+            ||ordered.Reader().TryRead()!=null)return "queued FIFO";
+        var cancel=new dev.yog.script.threading.CancellationTokenSource();
+        var removed=ordered.Reader().ReadAsync(cancel.Token());
+        cancel.Cancel();ordered.Writer().TryWrite(33);
+        if(!removed.IsCanceled()||ordered.Reader().TryRead()!=33)return "cancelled queued read";
+        var source=new dev.yog.script.threading.CancellationTokenSource();
+        var selected=ordered.Reader().ReadAsync(source.Token());
+        var observed=ordered.Reader().WaitToReadAsync(source.Token());
+        selected.onDoneUncaptured(source::Cancel);
+        ordered.Writer().TryWrite(44);
+        if(selected.Result()!=44||!observed.IsCompletedSuccessfully()||!observed.Result())return "selected readiness revoked";
+        var done=ordered.Reader().ReadAsync();
+        var notified=ordered.Reader().WaitToReadAsync();
+        done.onDoneUncaptured(()->{throw new IllegalStateException("read observer");});
+        try{ordered.Writer().TryWrite(55);return "read observer ignored";}catch(IllegalStateException expectedFailure){}
+        if(done.Result()!=55||!notified.Result())return "read observer stranded readiness";
+        var closed=ordered.Reader().ReadAsync();var closed2=ordered.Reader().ReadAsync();
+        var drained=ordered.Reader().WaitToReadAsync();
+        closed.onDoneUncaptured(()->{throw new IllegalStateException("close observer");});
+        try{ordered.Writer().Complete();return "close observer ignored";}catch(IllegalStateException expectedFailure){}
+        if(!closed.IsFaulted()||!closed2.IsFaulted()||drained.Result()
+            ||!ordered.Reader().Completion().IsCompletedSuccessfully())return "closed reads stranded";
+    }
+
     var pool=java.util.concurrent.Executors.newFixedThreadPool(8);
     try {
         for(int iteration=0;iteration<256;iteration++){

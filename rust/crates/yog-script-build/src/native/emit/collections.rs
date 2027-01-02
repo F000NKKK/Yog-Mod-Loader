@@ -158,7 +158,10 @@ pub(super) fn property(value: &Expr, types: &Types, scope: &Scope<'_>) -> Option
     };
     let (kind, _) = scope.collections.checked(types.of(expr)?)?;
     Some((|| {
-        if !sequence_place(expr, types, scope) && !scope.borrowed_indexed_place(expr, types) {
+        if !sequence_place(expr, types, scope)
+            && !scope.borrowed_indexed_place(expr, types)
+            && !scope.readonly_collection_property(expr, types)
+        {
             return Err(
                 "native list property requires a local, owned field or borrowed row".into(),
             );
@@ -480,7 +483,7 @@ pub(in crate::native) fn contiguous_slice(
     types: &Types,
     scope: &Scope<'_>,
 ) -> Result<String> {
-    if !sequence_place(value, types, scope)
+    if (!sequence_place(value, types, scope) && !scope.readonly_collection_property(value, types))
         || types.operator(value).is_some()
         || types.recast(value).is_some()
     {
@@ -503,6 +506,9 @@ pub(in crate::native) fn contiguous_slice(
             || conversion.method != yog_script_ids::system::ARRAY_VIEW)
     {
         return Err("native list source conversion is unsupported".into());
+    }
+    if scope.readonly_collection_property(value, types) {
+        return expression(value, types, scope);
     }
     let place = if let Some(field) = scope.instance_field(value, types) {
         format!("self.{}", super::ident("f", field)?)

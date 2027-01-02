@@ -7,7 +7,9 @@ import dev.yog.script.threading.tasks.Task;
 import dev.yog.script.threading.tasks.Task1;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Yog Script's {@code Channel<T>}: items in order, many writers, many
@@ -20,6 +22,8 @@ public final class Channel1<T> extends TypedObject {
     private final ArrayDeque<T> items = new ArrayDeque<>();
     /** Readers waiting for an item ({@code WaitToReadAsync}: true when one comes, false at the end). */
     private final List<Task1<Boolean>> readers = new ArrayList<>();
+    /** Independently admitted reads own the next value, in request order. */
+    private ArrayDeque<Task1<T>> pendingReads;
     /** Writers waiting for room: each its item and its task. */
     private final ArrayDeque<Pending<T>> writers = new ArrayDeque<>();
     private boolean completed;
@@ -42,12 +46,16 @@ public final class Channel1<T> extends TypedObject {
 
     private record Pending<T>(T item, Task done) {}
 
-    private enum Admission { Accepted, Dropped, Full, Closed }
+    private enum Admission { Accepted, Direct, Dropped, Full, Closed }
 
     /** Admission and pending registration use the same monitor. */
     private Admission admit(T item) {
         if (completed) {
             return Admission.Closed;
+        }
+        if (pendingReads != null && !pendingReads.isEmpty()) {
+            Objects.requireNonNull(item);
+            return Admission.Direct;
         }
         if (items.size() >= capacity) {
             if (fullMode == BoundedChannelFullMode.DropWrite) {
@@ -68,13 +76,15 @@ public final class Channel1<T> extends TypedObject {
     /** {@code item} written now, as the full mode says when there's no room. */
     boolean tryWrite(T item) {
         Admission admission;
+        Task1<T> direct;
         List<Task1<Boolean>> woken;
         synchronized (this) {
             admission = admit(item);
-            woken = admission == Admission.Accepted ? takeReaders() : List.of();
+            direct = admission == Admission.Direct ? pendingReads.removeFirst() : null;
+            woken = accepted(admission) ? takeReaders() : List.of();
         }
-        Task.publishObservers(woken, t -> t.finish(true));
-        return admission == Admission.Accepted || admission == Admission.Dropped;
+        publishWrite(item, direct, woken);
+        return accepted(admission) || admission == Admission.Dropped;
     }
 
     /** {@code item} written once there's room. */
@@ -86,6 +96,7 @@ public final class Channel1<T> extends TypedObject {
         Admission admission;
         List<Task1<Boolean>> woken;
         Pending<T> pending = null;
+        Task1<T> direct;
         synchronized (this) {
             if (token.IsCancellationRequested()) {
                 Task done = new Task();
@@ -97,7 +108,8 @@ public final class Channel1<T> extends TypedObject {
                 pending = new Pending<>(item, new Task());
                 writers.addLast(pending);
             }
-            woken = admission == Admission.Accepted ? takeReaders() : List.of();
+            direct = admission == Admission.Direct ? pendingReads.removeFirst() : null;
+            woken = accepted(admission) ? takeReaders() : List.of();
         }
         if (pending != null) {
             observeWriteCancellation(pending, token);
@@ -108,8 +120,25 @@ public final class Channel1<T> extends TypedObject {
             done.fail(closedWrite());
             return done;
         }
-        Task.publishObservers(woken, t -> t.finish(true));
+        publishWrite(item, direct, woken);
         return Task.CompletedTask();
+    }
+
+    private static boolean accepted(Admission admission) {
+        return admission == Admission.Accepted || admission == Admission.Direct;
+    }
+
+    /** The selected reader already owns the value. Readiness observers
+     * cannot claim it, even when reentering the channel during publication. */
+    private void publishWrite(T item, Task1<T> direct, List<Task1<Boolean>> woken) {
+        if (direct == null) {
+            Task.publishObservers(woken, t -> t.finish(true));
+        } else if (woken.isEmpty()) {
+            direct.finish(item);
+        } else {
+            Task.publishObservers(List.<Runnable>of(() -> direct.finish(item),
+                    () -> Task.publishObservers(woken, t -> t.finish(true))), Runnable::run);
+        }
     }
 
     /** Cancel only the exact queued item. Admission/closure removes it under
@@ -137,6 +166,7 @@ public final class Channel1<T> extends TypedObject {
     void complete() {
         List<Task1<Boolean>> woken;
         List<Pending<T>> rejected;
+        List<Task1<T>> endedReads;
         boolean readable;
         synchronized (this) {
             if (completed) {
@@ -147,17 +177,22 @@ public final class Channel1<T> extends TypedObject {
             woken = takeReaders();
             rejected = new ArrayList<>(writers);
             writers.clear();
-        }
-        // Only admitted items drain. Pending writes cannot enter after closure.
-        try {
-            Task.publishObservers(rejected, pending -> pending.done().fail(closedWrite()));
-        } finally {
-            try {
-                Task.publishObservers(woken, t -> t.finish(readable));
-            } finally {
-                finishIfDrained();
+            endedReads = pendingReads == null ? List.of() : new ArrayList<>(pendingReads);
+            if (pendingReads != null) {
+                pendingReads.clear();
             }
         }
+        // Only admitted items drain. Every detached operation settles even
+        // if a completion observer throws during this transition.
+        Task.publishObservers(List.<Runnable>of(
+                () -> Task.publishObservers(rejected, pending -> pending.done().fail(closedWrite())),
+                () -> Task.publishObservers(endedReads, t -> t.fail(closedRead())),
+                () -> Task.publishObservers(woken, t -> t.finish(readable)),
+                this::finishIfDrained), Runnable::run);
+    }
+
+    private dev.yog.script.YsPanic closedRead() {
+        return new dev.yog.script.YsPanic("the channel is completed and read", "ChannelReader.ReadAsync");
     }
 
     /** The next item, if there's one now (a waiting writer's moving in after it). */
@@ -172,9 +207,8 @@ public final class Channel1<T> extends TypedObject {
         synchronized (this) {
             token.ThrowIfCancellationRequested();
             item = items.pollFirst();
-            if (item != null && !completed && !writers.isEmpty()) {
-                moved = writers.pollFirst();
-                items.addLast(moved.item());
+            if (item != null) {
+                moved = admitWriter();
             }
         }
         if (moved != null) {
@@ -184,44 +218,96 @@ public final class Channel1<T> extends TypedObject {
         return item;
     }
 
-    /** Whether an item comes: {@code false} once completed and read. */
-    Task1<Boolean> waitToRead() {
-        Task1<Boolean> t = new Task1<>();
-        boolean now;
-        synchronized (this) {
-            if (!items.isEmpty() || completed) {
-                now = !items.isEmpty();
-            } else {
-                readers.add(t);
-                return t;
-            }
+    /** A buffered read claims any newly available capacity before leaving the gate. */
+    private Pending<T> admitWriter() {
+        if (completed || writers.isEmpty()) {
+            return null;
         }
-        t.finish(now);
-        return t;
+        Pending<T> moved = writers.removeFirst();
+        items.addLast(moved.item());
+        return moved;
     }
 
-    /** A cancellable readiness observer owns no item. Remove it on
-     * cancellation and release the token registration on every settlement. */
-    Task1<Boolean> waitToRead(CancellationToken token) {
-        if (token.IsCancellationRequested()) {
-            Task1<Boolean> cancelled = new Task1<>();
-            cancelled.tryCancel();
-            return cancelled;
+    /** ReadAsync owns its queue request, independently of any task observer. */
+    Task1<T> readAsync(CancellationToken token) {
+        Task1<T> task = new Task1<>();
+        T item;
+        Pending<T> moved = null;
+        boolean queued;
+        synchronized (this) {
+            if (token.IsCancellationRequested()) {
+                task.tryCancel();
+                return task;
+            }
+            item = items.pollFirst();
+            queued = item == null && !completed;
+            if (queued) {
+                if (pendingReads == null) {
+                    pendingReads = new ArrayDeque<>();
+                }
+                pendingReads.addLast(task);
+            } else if (item != null) {
+                moved = admitWriter();
+            }
         }
-        Task1<Boolean> ready = waitToRead();
-        if (!token.CanBeCanceled() || ready.IsCompleted()) {
-            return ready;
+        if (queued) {
+            observeReadCancellation(pendingReads, task, token);
+        } else if (item == null) {
+            task.fail(closedRead());
+        } else {
+            if (moved != null) {
+                moved.done().finish();
+            }
+            finishIfDrained();
+            task.finish(item);
+        }
+        return task;
+    }
+
+    /** Whether an item comes: false once completed and read. */
+    Task1<Boolean> waitToRead() {
+        return waitToRead(CancellationToken.None());
+    }
+
+    Task1<Boolean> waitToRead(CancellationToken token) {
+        Task1<Boolean> task = new Task1<>();
+        boolean queued;
+        boolean now;
+        synchronized (this) {
+            if (token.IsCancellationRequested()) {
+                task.tryCancel();
+                return task;
+            }
+            now = !items.isEmpty();
+            queued = !now && !completed;
+            if (queued) {
+                readers.add(task);
+            }
+        }
+        if (queued) {
+            observeReadCancellation(readers, task, token);
+        } else {
+            task.finish(now);
+        }
+        return task;
+    }
+
+    /** Cancellation only owns an operation that is still in its queue. */
+    private <R> void observeReadCancellation(Collection<Task1<R>> queue,
+                                            Task1<R> task, CancellationToken token) {
+        if (!token.CanBeCanceled() || task.IsCompleted()) {
+            return;
         }
         IDisposable registration = token.Register(() -> {
+            boolean removed;
             synchronized (this) {
-                readers.remove(ready);
+                removed = queue.remove(task);
             }
-            // The producer may already have detached this observer;
-            // both settlements compete, but neither consumes an item.
-            ready.tryCancel();
+            if (removed) {
+                task.tryCancel();
+            }
         });
-        ready.onDoneUncaptured(registration::Dispose);
-        return ready;
+        task.onDoneUncaptured(registration::Dispose);
     }
 
     synchronized int count() {

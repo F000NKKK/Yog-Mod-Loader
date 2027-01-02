@@ -19,6 +19,10 @@ pub(super) struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
+    pub(super) fn layout_of(&self, name: &str) -> Option<&str> {
+        self.kinds.get(name).map(String::as_str)
+    }
+
     pub(super) fn add_initialized(
         &mut self,
         name: &'a str,

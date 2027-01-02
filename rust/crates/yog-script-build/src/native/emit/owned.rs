@@ -184,9 +184,9 @@ impl Scope<'_> {
         let [index] = args.as_slice() else {
             return None;
         };
-        if !self.borrowed_parameter(expr, types)
+        if (!(self.borrowed_parameter(expr, types) && matches!(expr.kind, ExprKind::Ident(_)))
+            && !self.readonly_collection_property(expr, types))
             || self.mutable_borrowed_parameter(expr, types)
-            || !matches!(expr.kind, ExprKind::Ident(_))
             || types.of(index)? != &Type::I32
         {
             return None;

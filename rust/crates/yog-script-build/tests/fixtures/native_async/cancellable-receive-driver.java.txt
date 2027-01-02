@@ -55,8 +55,10 @@
         try{if(!observed.Result())return "race readiness";}catch(java.util.concurrent.CancellationException expected){}
         try{
             var readers=input.getClass().getDeclaredField("readers");readers.setAccessible(true);
+            var pendingReads=input.getClass().getDeclaredField("pendingReads");pendingReads.setAccessible(true);
             var callbacks=token.getClass().getDeclaredField("callbacks");callbacks.setAccessible(true);
-            synchronized(input){if(!((java.util.List<?>)readers.get(input)).isEmpty())return "retained read observer";}
+            synchronized(input){if(!((java.util.List<?>)readers.get(input)).isEmpty()
+                ||!((java.util.Deque<?>)pendingReads.get(input)).isEmpty())return "retained read observer";}
             synchronized(token){if(callbacks.get(token)!=null&&!((java.util.Set<?>)callbacks.get(token)).isEmpty())return "retained token observer";}
         }catch(ReflectiveOperationException problem){throw new AssertionError(problem);}
     }

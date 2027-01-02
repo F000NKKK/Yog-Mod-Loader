@@ -545,6 +545,43 @@ impl<'a, 'r> ClassSource<'a, 'r> {
                 emit::ident("f", field)?
             ));
         }
+        // A readonly collection contract may expose an owned readonly List
+        // field, never an owning Vec or an inferred dynamic implementation.
+        if matches!(
+            self.scope.collections.written(ty),
+            Some((CollectionKind::ReadOnlyList, _))
+        ) {
+            let MethodBody::Expr(expr) = value else {
+                return Err("native readonly list getter requires a readonly owned field".into());
+            };
+            let storage = self.scope.borrowed_type(ty)?;
+            let element = storage
+                .strip_prefix("Vec<")
+                .and_then(|v| v.strip_suffix('>'))
+                .ok_or("native readonly list getter requires checked contiguous storage")?;
+            let field = self
+                .scope
+                .instance_field(expr, &self.checked.types)
+                .filter(|field| self.scope.readonly_fields.contains(field))
+                .filter(|field| self.fields.layout_of(field) == Some(storage.as_str()))
+                .filter(|_| {
+                    matches!(
+                        self.checked
+                            .types
+                            .of(expr)
+                            .and_then(|t| self.scope.collections.checked(t)),
+                        Some((CollectionKind::List, _))
+                    ) && self.checked.types.conversion(expr).is_none()
+                        && self.checked.types.recast(expr).is_none()
+                })
+                .ok_or("native readonly list getter requires a readonly owned field")?;
+            return Ok(format!(
+                "{}fn {}(&self) -> &[{element}] {{ self.{}.as_slice() }}\n",
+                visibility(declaration),
+                emit::ident("ys", &name.text)?,
+                emit::ident("f", field)?
+            ));
+        }
         let result = if let Some(layout) = emit::vector::declared(ty, &self.checked.types) {
             self.scope.require_sdk_dependency()?;
             layout.to_owned()

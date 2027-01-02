@@ -115,7 +115,9 @@ impl<'a> Body<'a> {
                 self.scope.collections.checked(ty(self.types, iter)?),
                 Some((yog_script_analyze::CollectionKind::List, _))
             );
-        if (!self.scope.borrowed_parameter(iter, self.types) && !owned_field)
+        if (!self.scope.borrowed_parameter(iter, self.types)
+            && !owned_field
+            && !self.scope.readonly_collection_property(iter, self.types))
             || self.scope.mutable_borrowed_parameter(iter, self.types)
             || self.types.conversion(iter).is_some()
             || self.types.recast(iter).is_some()

@@ -830,8 +830,48 @@ impl Scope<'_> {
         })
     }
 
+    /// Only a checked readonly list property on an existing sealed instance
+    /// can lend storage. The class emitter proves the backing field and layout.
+    pub(super) fn readonly_collection_property(&self, expr: &Expr, types: &Types) -> bool {
+        if !matches!(
+            types.of(expr).and_then(|ty| self.collections.checked(ty)),
+            Some((yog_script_analyze::CollectionKind::ReadOnlyList, _))
+        ) || types.conversion(expr).is_some()
+            || types.recast(expr).is_some()
+            || types.operator(expr).is_some()
+        {
+            return false;
+        }
+        match &expr.kind {
+            ExprKind::Ident(name) if self.instance_receiver && !types.is_local(expr) => {
+                self.properties.contains(name.as_str())
+            }
+            ExprKind::Member {
+                expr: receiver,
+                name,
+                safe: false,
+            } => {
+                if matches!(receiver.kind, ExprKind::This) {
+                    return self.instance_receiver && self.properties.contains(name.text.as_str());
+                }
+                self.borrowed_class(receiver, types)
+                    .or_else(|| self.owned_class_place(receiver, types))
+                    .is_some_and(|owner| {
+                        self.classes.is_some_and(|classes| {
+                            classes
+                                .properties
+                                .get(owner)
+                                .is_some_and(|members| members.contains(name.text.as_str()))
+                        })
+                    })
+            }
+            _ => false,
+        }
+    }
+
     fn borrowed_place(&self, expr: &Expr, types: &Types) -> bool {
         self.borrowed_parameter(expr, types)
+            || self.readonly_collection_property(expr, types)
             || matches!(&expr.kind, ExprKind::Index { expr, .. } if self.borrowed_place(expr, types))
     }
 
@@ -1173,7 +1213,7 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         {
             // The checked class property may lend immutable field text
             // through its receiver; the class emitter validates that loan.
-            if ty(types, e)? != &Type::String {
+            if ty(types, e)? != &Type::String && !scope.readonly_collection_property(e, types) {
                 scope.checked_type(ty(types, e)?)?;
             }
             Ok(format!("{}.{}()", emit(expr)?, ident("ys", &name.text)?))
