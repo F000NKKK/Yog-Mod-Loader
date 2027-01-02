@@ -75,4 +75,24 @@ mod Wiring {
         }
         return sum;
     }
+    static i32 WorldHandle(string dim, BlockPos pos) {
+        let mut key = dim;
+        let world: World = new World(key);
+        key = "test:missing";
+        let power = world.RedstonePower(pos) ?? -1;
+        let written = world.SetRedstoneOutput(pos, power);
+        return key.Length + power + (written ? 100 : 0);
+    }
+    static i32 EntityHandle(string uuid) {
+        let entity = new Entity(uuid + "");
+        let left = entity.Nbt();
+        let right = entity.Nbt();
+        return (left == null ? 0 : 1) + (right == null ? 0 : 2);
+    }
+    static i32 PlayerHandle(string name) {
+        let player = new Player(name);
+        let left = player.Info();
+        let right = player.Info();
+        return (left == null ? 0 : 1) + (right == null ? 0 : 2);
+    }
 }

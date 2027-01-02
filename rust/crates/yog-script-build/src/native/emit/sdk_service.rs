@@ -2,11 +2,11 @@
 use yog_data::Shape;
 use yog_script_analyze::{
     Type, Types,
-    ast::{Arg, Expr, ExprKind},
+    ast::{self, Arg, Expr, ExprKind},
     yog::{self, NativeService},
 };
 
-use super::{Result, Scope, expression};
+use super::{Result, Scope, expression, ident};
 
 pub(super) fn call(
     e: &Expr,
@@ -50,36 +50,87 @@ fn render(
     if types.of(e) != Some(&service.result) {
         return Err("native SDK service result must match its exact checked type".into());
     }
-    let mut values = Vec::new();
+    let mut fields = service.fields.as_slice();
+    let mut values = Vec::with_capacity(fields.len());
     if service.on_handle {
-        // A JVM handle is its subject string; the native borrow is consumed
-        // into the request, never stored as a host object or retained.
-        let handle = positional_constructor(receiver, 1)
-            .map_err(|detail| format!("{}: {detail}", service.rust_type))?;
-        values.push(&handle[0]);
+        let [(name, Shape::Str, Type::String), rest @ ..] = fields else {
+            return Err("native SDK handle needs an exact string subject field".into());
+        };
+        let subject = handle_subject(receiver, types, scope)?;
+        values.push(format!("{name}: {subject}"));
+        fields = rest;
     } else if !group_path(receiver, types) {
         return Err("native static SDK service requires a group reference".into());
     }
-    values.extend(args);
-    if values.len() != service.fields.len() {
+    if args.len() != fields.len() {
         return Err("native SDK calls require all request fields".into());
     }
-    let fields = service
-        .fields
-        .iter()
-        .zip(values)
-        .map(|((name, shape, ty), arg)| {
-            let value = argument(arg, shape, ty, types, scope)?;
-            Ok(format!("{name}: {value}"))
-        })
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    for ((name, shape, ty), arg) in fields.iter().zip(args) {
+        let value = argument(arg, shape, ty, types, scope)?;
+        values.push(format!("{name}: {value}"));
+    }
+    let fields = values.join(", ");
     let reply = reply(&service.reply)?;
     uses_sdk.set(true);
     Ok(format!(
         "(::yog_api::call(&{} {{ {fields} }}).unwrap_or_default(){reply})",
         service.rust_type
     ))
+}
+
+/// The same checked subject catalogue used by the JVM represents a handle by
+/// an immutable key, not another host object. The stored text is independent
+/// of subsequent assignments to the source string.
+pub(super) fn handle_local(
+    declared: Option<&ast::Type>,
+    value: &Expr,
+    mutable: bool,
+    types: &Types,
+    scope: &Scope<'_>,
+) -> Option<Result<String>> {
+    let Type::Yog(group) = types.of(value)? else {
+        return None;
+    };
+    if !yog::is_handle(group) {
+        return None;
+    }
+    Some((|| {
+        if mutable
+            || declared.is_some_and(|ty| types.written_yog(ty) != Some(group.as_str()))
+            || types.conversion(value).is_some()
+            || types.recast(value).is_some()
+        {
+            return Err("native SDK handle requires immutable exact storage".into());
+        }
+        // Do not introduce local aliases or implicit copies of handle owners.
+        constructor_subject(value, types, scope)
+    })())
+}
+
+pub(super) fn handle_binding(value: &Expr, types: &Types, scope: &Scope<'_>) -> bool {
+    types
+        .local_binding(value)
+        .is_some_and(|id| scope.sdk_handle_locals.contains(&id))
+}
+
+fn handle_subject(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    if handle_binding(value, types, scope) {
+        let ExprKind::Ident(name) = &value.kind else {
+            return Err("native SDK handle receiver must name its checked owner".into());
+        };
+        if types.conversion(value).is_some() || types.recast(value).is_some() {
+            return Err("native SDK handle receiver requires its exact checked type".into());
+        }
+        // The wire request owns its String; reuse the original handle key
+        // without moving its local owner or evaluating its constructor again.
+        return Ok(format!("{}.as_str().to_owned()", ident("v", name)?));
+    }
+    constructor_subject(value, types, scope)
+}
+
+fn constructor_subject(value: &Expr, types: &Types, scope: &Scope<'_>) -> Result<String> {
+    let args = positional_constructor(value, 1)?;
+    argument(&args[0], &Shape::Str, &Type::String, types, scope)
 }
 
 fn group_path(expr: &Expr, types: &Types) -> bool {
@@ -128,10 +179,13 @@ fn argument(
         return Err("native SDK argument requires its exact checked type".into());
     }
     match shape {
-        Shape::Str => Ok(format!(
-            "({}).to_owned()",
-            expression(&arg.value, types, scope)?
-        )),
+        Shape::Str => match super::text::concatenate(&arg.value, types, scope) {
+            Some(owned) => owned,
+            None => Ok(format!(
+                "({}).to_owned()",
+                expression(&arg.value, types, scope)?
+            )),
+        },
         Shape::Struct(s) if s.name == "BlockPos" => expression(&arg.value, types, scope),
         Shape::Bool | Shape::Float { .. } => expression(&arg.value, types, scope),
         Shape::Int { min, max }

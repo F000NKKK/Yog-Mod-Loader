@@ -428,6 +428,22 @@ impl<'a> Body<'a> {
                         .insert(name.text.clone(), (binding, item));
                     return Ok(());
                 }
+                if let Some(code) = super::sdk_service::handle_local(
+                    declared.as_ref(),
+                    value,
+                    *mutable,
+                    self.types,
+                    &self.scope,
+                ) {
+                    self.code.push_str(&format!(
+                        "let {}: String = {};\n",
+                        ident("v", &name.text)?,
+                        code?
+                    ));
+                    self.scope.sdk_handle_locals.insert(Types::binding_id(name));
+                    self.scope.nullable_values.remove(&name.text);
+                    return Ok(());
+                }
                 if let Some(code) = super::sdk_record::list_local(
                     declared.as_ref(),
                     value,

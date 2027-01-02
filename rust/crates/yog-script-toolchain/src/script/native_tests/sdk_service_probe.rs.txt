@@ -159,5 +159,17 @@ fn main() {
         assert_eq!(yog_script_native::ys_RegionMeasure(dim,pos,BlockPos::new(10,100,50)),expected);
         assert_eq!(REGION_READS.load(Ordering::Relaxed)-before,1);
     }
-    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (36 exactly-once calls), region records (4 exactly-once calls)");
+    for (dim, power, written) in [("test:live",15,true),("test:zero",0,false),("test:missing",-1,false),("test:bad",-1,false),("test:unavailable",-1,false)] {
+        assert_eq!(yog_script_native::ys_WorldHandle(dim,pos),12 + power + if written {100} else {0});
+        assert_eq!(OUTPUTS.lock().unwrap().last().unwrap(), &(dim.into(),pos,power));
+    }
+    for (key, present) in [("test:live",true),("test:empty",true),("test:unicode",true),("test:missing",false),("test:bad",false),("test:unavailable",false)] {
+        let before = NBT_READS.load(Ordering::Relaxed);
+        assert_eq!(yog_script_native::ys_EntityHandle(key), if present {3} else {0});
+        assert_eq!(NBT_READS.load(Ordering::Relaxed)-before,2);
+        let before = PLAYER_READS.load(Ordering::Relaxed);
+        assert_eq!(yog_script_native::ys_PlayerHandle(key), if present {3} else {0});
+        assert_eq!(PLAYER_READS.load(Ordering::Relaxed)-before,2);
+    }
+    println!("PASS native SDK frames: world redstone, absent/malformed reply, mod lookup, world time, nullable owned text (42 exactly-once calls), flat SDK PlayerInfo (36 exactly-once calls), region records (4 exactly-once calls), stable handle subjects (34 calls)");
 }

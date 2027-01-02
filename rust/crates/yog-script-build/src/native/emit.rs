@@ -232,6 +232,8 @@ pub(super) struct Scope<'a> {
     /// Immutable constructed imported records, keyed by checked local binding.
     pub(super) verified_record_locals: BTreeSet<usize>,
     pub(super) verified_compound_locals: BTreeSet<usize>,
+    /// SDK entity, player and world subjects retain their own immutable text.
+    pub(super) sdk_handle_locals: BTreeSet<usize>,
     /// Decoded SDK collections retain exactly one lexical vector owner.
     pub(super) sdk_list_locals: BTreeSet<usize>,
     /// Borrowed record elements are views into that SDK vector.
@@ -1060,6 +1062,9 @@ pub(super) fn expression(e: &Expr, types: &Types, scope: &Scope<'_>) -> Result<S
         .is_some_and(|(binding, _)| types.local_binding(e) == Some(binding))
     {
         return Err("native Registry cannot escape or be stored".into());
+    }
+    if sdk_service::handle_binding(e, types, scope) {
+        return Err("native SDK handle cannot escape its service receiver".into());
     }
     if let Some(result) = vector::expression(e, types, scope) {
         return result;

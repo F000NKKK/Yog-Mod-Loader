@@ -70,7 +70,6 @@ fn unsupported_sdk_effects_or_value_layouts_remain_compile_errors() {
         "mod M { static bool F(string dim) { let state = new World(dim).State(new BlockPos(0,0,0)); state = null; return state != null; } }",
         "mod M { static i32 F(string dim) => (new World(dim).State(new BlockPos(0,0,0)) ?? \"fallback\").Length; }",
         "mod M { private bool found = false; M() { Server.Tick += Tick; } private void Tick(Server.TickArgs e) { found = Game.ModLoaded(\"yog-pipes\"); } }",
-        "mod M { static bool F(string dim) { let world = new World(dim); return world.IsRaining(); } }",
     ] {
         assert!(lower("M.ys", source).is_err(), "{source}");
     }
@@ -354,6 +353,71 @@ fn sdk_decoded_lists_can_count_a_temporary_and_refuse_unproven_mutation() {
         "mod M { static i32 F(string dim) { let mut r = new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)); return r.Count; } }",
         "mod M { static i32 F(string dim) { let r = new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)); r.Clear(); return r.Count; } }",
         "mod M { static i32 F(string dim) { let r = new World(dim).ScanRegion(new BlockPos(0,0,0), new BlockPos(1,1,1)); let alias = r; return alias.Count; } }",
+    ] {
+        assert!(lower("M.ys", source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn native_sdk_handles_keep_one_checked_lexical_subject() {
+    let source = r#"mod Probe {
+        static i64 WorldRead(string dim) {
+            let mut key = dim;
+            let world: World = new World(key);
+            key = "other";
+            return (world.Time() ?? -5_000_000_000) + (world.Time() ?? -5_000_000_000) + (i64)key.Length;
+        }
+        static bool EntityRead(string uuid) {
+            let entity = new Entity(uuid + "");
+            return entity.Nbt() != null && entity.Nbt() != null;
+        }
+        static bool PlayerRead(string name) {
+            let player = new Player(name);
+            return player.Info() != null && player.Info() != null;
+        }
+    }"#;
+    let native = lower("Probe.ys", source).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(native.requires_sdk());
+    assert!(
+        native
+            .code
+            .contains("let v_world: String = (v_key).to_owned()"),
+        "{}",
+        native.code
+    );
+    for (receiver, request) in [
+        ("world", "world::Time"),
+        ("entity", "entity::Nbt"),
+        ("player", "player::Info"),
+    ] {
+        assert_eq!(
+            native
+                .code
+                .matches(&format!("v_{receiver}.as_str().to_owned()"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            native
+                .code
+                .matches(&format!("::yog_api::event::{request}"))
+                .count(),
+            2
+        );
+    }
+    let checked = yog_script_analyze::check("Probe.ys", source);
+    yog_script_java::compile("Probe.ys", source, &checked, "yogscript.probe")
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+}
+
+#[test]
+fn native_sdk_handle_refuses_unchecked_owner_transfer_and_storage() {
+    for source in [
+        "mod M { static i64 F(string dim) { let mut w = new World(dim); return w.Time() ?? 0; } }",
+        "mod M { static i64 F(string dim) { let w = new World(dim); let alias = w; return alias.Time() ?? 0; } }",
+        "mod M { static World F(string dim) { let w = new World(dim); return w; } }",
+        "mod M { static i64 F(string dim) { let w: Entity = new World(dim); return 0; } }",
+        "mod M { static bool F(string name) { let player = new Player(name); return player == new Player(name); } }",
     ] {
         assert!(lower("M.ys", source).is_err(), "{source}");
     }
