@@ -92,7 +92,9 @@ Accepted, Full (отброшено новое) или Closed; поток не ж
 `QueuedLogger<StructuredLogEvent>` и `LogTarget<StructuredLogEvent>`
 используют тот же механизм пакетов, резервирования и завершения,
 но принимают все шесть записываемых уровней `LogLevel`, исходный шаблон и
-типизированные именованные поля `LogField`. Старые `LogEvent` и `Level`
+типизированные именованные поля `LogField` (все знаковые и беззнаковые
+целые 8/16/32/64 бит, bool, f32/f64, текст и null). `LogValue::from`
+сохраняет тип примитива без расширения или упаковки. Старые `LogEvent` и `Level`
 остаются без изменений. `LogLayout::compile` заранее разбирает NLog-подобный
 шаблон с `${level}`, `${logger}`, `${message}` и
 `${event-properties:item=Name}` и другими полями; `write_to` пишет

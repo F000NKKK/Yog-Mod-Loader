@@ -130,7 +130,9 @@ using the same reservation, batch, flush, shutdown and worker machinery.
 The structured binding accepts the six emitting `LogLevel` values
 (`None` is suppressed) and a lazy `StructuredLogPayload`. It retains
 the original template and ordered named `LogField` values (null, bool,
-i32/i64/u64, f32/f64 and static/owned text). Bound categories use shared
+all signed and unsigned 8/16/32/64-bit integers, f32/f64 and static/owned
+text). Primitive values can be converted directly with `LogValue::from`
+without widening or boxing. Bound categories use shared
 immutable strings. Duplicate field names are retained; lookup selects
 the last occurrence. The legacy `LogEvent` struct and severity ABI are unchanged.
 

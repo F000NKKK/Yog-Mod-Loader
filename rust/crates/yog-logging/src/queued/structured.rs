@@ -9,8 +9,13 @@ use super::{EventId, LogLevel};
 pub enum LogValue {
     Null,
     Bool(bool),
+    I8(i8),
+    I16(i16),
     I32(i32),
     I64(i64),
+    U8(u8),
+    U16(u16),
+    U32(u32),
     U64(u64),
     F32(f32),
     F64(f64),
@@ -22,8 +27,13 @@ impl fmt::Display for LogValue {
         match self {
             Self::Null => f.write_str("null"),
             Self::Bool(value) => value.fmt(f),
+            Self::I8(value) => value.fmt(f),
+            Self::I16(value) => value.fmt(f),
             Self::I32(value) => value.fmt(f),
             Self::I64(value) => value.fmt(f),
+            Self::U8(value) => value.fmt(f),
+            Self::U16(value) => value.fmt(f),
+            Self::U32(value) => value.fmt(f),
             Self::U64(value) => value.fmt(f),
             Self::F32(value) => value.fmt(f),
             Self::F64(value) => value.fmt(f),
@@ -31,6 +41,31 @@ impl fmt::Display for LogValue {
         }
     }
 }
+
+// Conversion preserves the primitive's width and never boxes or widens it.
+macro_rules! primitive_log_values {
+    ($($primitive:ty => $variant:ident),* $(,)?) => {
+        $(impl From<$primitive> for LogValue {
+            fn from(value: $primitive) -> Self {
+                Self::$variant(value)
+            }
+        })*
+    };
+}
+
+primitive_log_values!(
+    bool => Bool,
+    i8 => I8,
+    i16 => I16,
+    i32 => I32,
+    i64 => I64,
+    u8 => U8,
+    u16 => U16,
+    u32 => U32,
+    u64 => U64,
+    f32 => F32,
+    f64 => F64,
+);
 
 /// One named value, retaining original order and spelling.
 #[derive(Debug, Clone, PartialEq)]

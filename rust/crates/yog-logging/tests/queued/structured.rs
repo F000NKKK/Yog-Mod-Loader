@@ -93,6 +93,58 @@ fn compiled_layout_preserves_types_order_literals_and_missing_fields() {
     }
 }
 
+#[test]
+fn every_numeric_width_survives_conversion_and_layout_rendering() {
+    let cases = [
+        (LogValue::from(true), LogValue::Bool(true), "true"),
+        (LogValue::from(i8::MIN), LogValue::I8(i8::MIN), "-128"),
+        (LogValue::from(i16::MIN), LogValue::I16(i16::MIN), "-32768"),
+        (
+            LogValue::from(i32::MIN),
+            LogValue::I32(i32::MIN),
+            "-2147483648",
+        ),
+        (
+            LogValue::from(i64::MIN),
+            LogValue::I64(i64::MIN),
+            "-9223372036854775808",
+        ),
+        (LogValue::from(u8::MAX), LogValue::U8(u8::MAX), "255"),
+        (LogValue::from(u16::MAX), LogValue::U16(u16::MAX), "65535"),
+        (
+            LogValue::from(u32::MAX),
+            LogValue::U32(u32::MAX),
+            "4294967295",
+        ),
+        (
+            LogValue::from(u64::MAX),
+            LogValue::U64(u64::MAX),
+            "18446744073709551615",
+        ),
+        (LogValue::from(1.25f32), LogValue::F32(1.25), "1.25"),
+        (LogValue::from(-0.0f64), LogValue::F64(-0.0), "-0"),
+    ];
+    let mut event = event_with_fields(1);
+    let single = LogLayout::compile("${event-properties:item=Value}").unwrap();
+    let combined = LogLayout::compile("[${event-properties:item=Value}]").unwrap();
+    for (value, variant, expected) in cases {
+        event.fields = vec![field("Value", value)];
+        assert_eq!(event.field("Value"), Some(&variant));
+        assert_eq!(single.render(&event), expected);
+        assert_eq!(combined.render(&event), format!("[{expected}]"));
+        let mut output = String::new();
+        single.write_to(&event, &mut output).unwrap();
+        assert_eq!(output, expected);
+    }
+    let nan32 = f32::from_bits(0x7fc0_1234);
+    let nan64 = f64::from_bits(0x7ff8_0000_0000_1234);
+    assert!(matches!(LogValue::from(nan32), LogValue::F32(v) if v.to_bits() == nan32.to_bits()));
+    assert!(matches!(LogValue::from(nan64), LogValue::F64(v) if v.to_bits() == nan64.to_bits()));
+    assert!(
+        matches!(LogValue::from(-0.0f64), LogValue::F64(v) if v.to_bits() == (-0.0f64).to_bits())
+    );
+}
+
 struct StructuredRecording {
     gate: Task<()>,
     entered: std::sync::mpsc::Sender<()>,
