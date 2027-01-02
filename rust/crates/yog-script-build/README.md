@@ -96,3 +96,10 @@ sealed-class elements use their original storage; the generator does not
 clone the input or manufacture a new owner. The existing layout, mutation,
 escape and provider-boundary restrictions still apply. This is a local
 generated-code call, not a new cross-runtime collection wire format.
+
+Ordinary string parameters on inline struct factories, readonly methods and
+mutating methods use the same checked lexical loan as native module and
+class methods: a borrowed `&str` is read in place. UTF-16 length, text equality
+and forwarding preserve the JVM behavior for valid Unicode, without
+allocating an owned string. This does not add string fields to inline
+value layouts, escaping returns, or new provider wire parameters.

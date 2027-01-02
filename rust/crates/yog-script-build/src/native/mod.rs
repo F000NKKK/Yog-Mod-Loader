@@ -480,10 +480,7 @@ fn source<'a>(
                         {
                             Some(callback) => callback?.bind(p, &mut method_scope)?,
                             None if emit::text::written_string(&p.ty) => {
-                                method_scope
-                                    .borrowed_text
-                                    .insert(yog_script_analyze::Types::binding_id(&p.name));
-                                "&str".into()
+                                emit::text::bind_borrowed_parameter(p, &mut method_scope)?
                             }
                             None => match if decl.attributes.is_empty() {
                                 method_scope.optional_value_parameter(p)

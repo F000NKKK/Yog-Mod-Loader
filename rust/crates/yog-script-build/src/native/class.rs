@@ -803,18 +803,11 @@ fn method_parameters(
                         emit::ident("v", &param.name.text)?
                     ));
                 }
-                if param.pass.is_some()
-                    || param.extension
-                    || param.params
-                    || param.lifetime.is_some()
-                    || param.default.is_some()
-                {
-                    return Err("native text requires an ordinary nonescaping parameter".into());
-                }
-                scope
-                    .borrowed_text
-                    .insert(yog_script_analyze::Types::binding_id(&param.name));
-                return Ok(format!("mut {}: &str", emit::ident("v", &param.name.text)?));
+                let layout = emit::text::bind_borrowed_parameter(param, scope)?;
+                return Ok(format!(
+                    "mut {}: {layout}",
+                    emit::ident("v", &param.name.text)?
+                ));
             }
             if !param.extension
                 && !param.params

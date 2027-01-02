@@ -2,7 +2,7 @@
 //! positions and comparisons preserve the JVM's UTF-16 code-unit contract.
 use yog_script_analyze::{
     Type, Types,
-    ast::{Arg, BinOp, Expr, ExprKind, StrSeg, Type as Written, TypeKind},
+    ast::{Arg, BinOp, Expr, ExprKind, Param, StrSeg, Type as Written, TypeKind},
 };
 use yog_script_ids::{clr, members};
 
@@ -12,6 +12,25 @@ use super::{Result, Scope, expression, ident};
 /// the provider or async return ABI.
 pub(in crate::native) fn written_string(ty: &Written) -> bool {
     matches!(&ty.kind, TypeKind::Path { path, args } if args.is_empty() && path.len() == 1 && path[0].text == yog_script_analyze::words::string::WORD.text)
+}
+
+/// Admit an ordinary text parameter using the same lexical loan in every
+/// native method owner. Ownership transfer and wire parameters are separate.
+pub(in crate::native) fn bind_borrowed_parameter(
+    param: &Param,
+    scope: &mut Scope<'_>,
+) -> Result<String> {
+    if !written_string(&param.ty)
+        || param.pass.is_some()
+        || param.extension
+        || param.params
+        || param.lifetime.is_some()
+        || param.default.is_some()
+    {
+        return Err("native text requires an ordinary nonescaping parameter".into());
+    }
+    scope.borrowed_text.insert(Types::binding_id(&param.name));
+    Ok("&str".into())
 }
 
 /// An owned nullable text result is distinct from an escaped borrowed

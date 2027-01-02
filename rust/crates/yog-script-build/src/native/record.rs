@@ -511,6 +511,11 @@ impl<'a> Records<'a> {
                 continue;
             }
             check_param(param)?;
+            if is_struct && emit::text::written_string(&param.ty) {
+                let layout = emit::text::bind_borrowed_parameter(param, &mut scope)?;
+                params.push(format!("{}: {layout}", emit::ident("v", &param.name.text)?));
+                continue;
+            }
             if is_struct && let Some(layout) = scope.optional_value_parameter(param) {
                 params.push(format!("{}: {layout}", emit::ident("v", &param.name.text)?));
                 continue;
